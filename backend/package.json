@@ -1,0 +1,42 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "test": "node testModels.js",
+    "test:models": "node testModels.js",
+    "test:db": "node testConnection.js",
+    "test:auth": "node testAuth.js",
+    "test:candidate": "node testCandidateDashboard.js",
+    "test:upload": "node testResumeUpload.js",
+    "test:parser": "node testResumeParser.js",
+    "test:step14": "node testResumeParser.js",
+    "test:skills": "node testSkillExtractor.js",
+    "test:step15": "node testSkillExtractor.js",
+    "test:matching": "node testSkillMatching.js",
+    "test:step16": "node testSkillMatching.js",
+    "test:step18": "node testStep18.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.1",
+    "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
+    "mammoth": "^1.12.3",
+    "mongoose": "^9.10.1",
+    "multer": "^2.4.0",
+    "mysql2": "^3.24.4",
+    "pdf-parse": "^2.4.5"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}

@@ -1,0 +1,46 @@
+services:
+  # 1. Python FastAPI AI Resume Analyzer Microservice
+  - type: web
+    name: resume-analyzer-ai
+    runtime: docker
+    rootDir: ai-resume-analyzer
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: CORS_ORIGINS
+        sync: false
+
+  # 2. Node.js Express Backend API
+  - type: web
+    name: resume-analyzer-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install --omit=dev
+    startCommand: node index.js
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: CORS_ORIGIN
+        sync: false
+      - key: AI_SERVICE_URL
+        fromService:
+          type: web
+          name: resume-analyzer-ai
+          property: host
+      - key: AI_SERVICE_TIMEOUT_MS
+        value: "20000"
+      - key: MAX_FILE_SIZE_BYTES
+        value: "10485760"
