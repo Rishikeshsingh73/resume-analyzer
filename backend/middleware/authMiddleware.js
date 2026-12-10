@@ -1,5 +1,39 @@
 const { verifyToken } = require('../utils/auth');
 const User = require('../models/User');
+const localStore = require('../utils/localStore');
+
+const resolveUserFromToken = async (decoded) => {
+  let user = null;
+  try {
+    if (User.db && User.db.readyState === 1) {
+      user = await User.findById(decoded.id).select('-password');
+    }
+  } catch (dbErr) {
+    user = null;
+  }
+
+  if (user) return user;
+
+  const localUser =
+    localStore.findOne('users', (u) => localStore.getId(u) === String(decoded.id)) ||
+    (decoded.email
+      ? localStore.findOne('users', (u) => u.email === String(decoded.email).toLowerCase())
+      : null);
+
+  if (localUser) {
+    const { password, ...safeUser } = localUser;
+    return safeUser;
+  }
+
+  return {
+    _id: decoded.id,
+    id: decoded.id,
+    name: decoded.name,
+    email: decoded.email,
+    role: decoded.role || 'candidate',
+    companyName: decoded.companyName || null
+  };
+};
 
 /**
  * Middleware to protect routes and verify JWT token
@@ -23,44 +57,7 @@ const protect = async (req, res, next) => {
 
       // Verify token
       const decoded = verifyToken(token);
-
-      // Try finding user in database if MongoDB is connected
-      let user = null;
-      try {
-        if (User.db && User.db.readyState === 1) {
-          user = await User.findById(decoded.id).select('-password');
-        }
-      } catch (dbErr) {
-        // Fallback to token payload if DB query is momentarily unavailable
-        user = null;
-      }
-
-      if (user) {
-        req.user = user;
-      } else {
-        // Fallback to in-memory store if user was created in local fallback mode
-        let fallbackUser = null;
-        try {
-          const { memoryUsers } = require('../controllers/authController');
-          if (memoryUsers && decoded.email) {
-            fallbackUser = memoryUsers.get(decoded.email.toLowerCase());
-          }
-        } catch (e) {}
-
-        if (fallbackUser) {
-          req.user = fallbackUser;
-        } else {
-          // Fallback to decoded token payload
-          req.user = {
-            _id: decoded.id,
-            id: decoded.id,
-            name: decoded.name,
-            email: decoded.email,
-            role: decoded.role || 'candidate',
-            companyName: decoded.companyName || null
-          };
-        }
-      }
+      req.user = await resolveUserFromToken(decoded);
 
       return next();
     } catch (error) {
@@ -116,39 +113,7 @@ const optionalAuth = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
       if (token) {
         const decoded = verifyToken(token);
-        let user = null;
-        try {
-          if (User.db && User.db.readyState === 1) {
-            user = await User.findById(decoded.id).select('-password');
-          }
-        } catch (dbErr) {
-          user = null;
-        }
-
-        if (user) {
-          req.user = user;
-        } else {
-          let fallbackUser = null;
-          try {
-            const { memoryUsers } = require('../controllers/authController');
-            if (memoryUsers && decoded.email) {
-              fallbackUser = memoryUsers.get(decoded.email.toLowerCase());
-            }
-          } catch (e) {}
-
-          if (fallbackUser) {
-            req.user = fallbackUser;
-          } else {
-            req.user = {
-              _id: decoded.id,
-              id: decoded.id,
-              name: decoded.name,
-              email: decoded.email,
-              role: decoded.role || 'candidate',
-              companyName: decoded.companyName || null
-            };
-          }
-        }
+        req.user = await resolveUserFromToken(decoded);
       }
     } catch (e) {
       // Ignore token verification errors for optional auth

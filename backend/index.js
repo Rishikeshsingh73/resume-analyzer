@@ -45,7 +45,8 @@ const corsOptions =
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Serve only public company logos statically; uploaded resumes are strictly protected behind authenticated endpoints
+app.use('/uploads/logos', express.static(path.join(__dirname, 'uploads', 'logos')));
 
 // Root Status Route
 app.get('/', (req, res) => {

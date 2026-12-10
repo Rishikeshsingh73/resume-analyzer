@@ -1,16 +1,10 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const Company = require('../models/Company');
+const localStore = require('../utils/localStore');
 const { hashPassword, comparePassword, generateToken } = require('../utils/auth');
 
-// In-memory fallback cache if MongoDB is offline or in local dev/testing
-const memoryUsers = new Map();
-
-/**
- * Helper to check if Mongoose is currently connected to MongoDB Atlas
- */
-const isMongoConnected = () => {
-  return mongoose.connection.readyState === 1;
-};
+const isMongoConnected = () => mongoose.connection.readyState === 1;
 
 /**
  * Register a new user (Candidate or Recruiter)
@@ -25,11 +19,11 @@ const register = async (req, res) => {
       role = 'candidate',
       phone,
       companyName,
+      companyDescription,
       bio,
       profileImage
     } = req.body;
 
-    // Validate required fields
     if (!name || typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({
         status: 'fail',
@@ -62,14 +56,13 @@ const register = async (req, res) => {
 
     const validRoles = ['candidate', 'recruiter', 'admin'];
     const assignedRole = validRoles.includes(role) ? role : 'candidate';
-
-    // Hash password with bcryptjs
     const hashedPassword = await hashPassword(password);
+    const trimmedCompany = companyName ? String(companyName).trim() : null;
 
     let savedUser;
+    let companyId = null;
 
     if (isMongoConnected()) {
-      // Check if user already exists in MongoDB Atlas
       const existingUser = await User.findOne({ email: normalizedEmail });
       if (existingUser) {
         return res.status(400).json({
@@ -78,20 +71,30 @@ const register = async (req, res) => {
         });
       }
 
-      // Create new user in MongoDB Atlas
       savedUser = await User.create({
         name: name.trim(),
         email: normalizedEmail,
         password: hashedPassword,
         role: assignedRole,
         phone: phone ? String(phone).trim() : null,
-        companyName: companyName ? String(companyName).trim() : null,
+        companyName: trimmedCompany,
         bio: bio ? String(bio).trim() : null,
         profileImage: profileImage || null
       });
+
+      if (assignedRole === 'recruiter' && trimmedCompany) {
+        const company = await Company.create({
+          recruiterId: savedUser._id,
+          name: trimmedCompany,
+          description: companyDescription ? String(companyDescription).trim() : (bio ? String(bio).trim() : '')
+        });
+        companyId = company._id;
+        savedUser.companyId = company._id;
+        await savedUser.save();
+      }
     } else {
-      // Development fallback if MongoDB Atlas is disconnected / IP pending whitelist
-      if (memoryUsers.has(normalizedEmail)) {
+      const existingUser = localStore.findOne('users', (u) => u.email === normalizedEmail);
+      if (existingUser) {
         return res.status(400).json({
           status: 'fail',
           message: 'A user with this email address is already registered'
@@ -99,7 +102,24 @@ const register = async (req, res) => {
       }
 
       const generatedId = new mongoose.Types.ObjectId().toString();
-      savedUser = {
+      if (assignedRole === 'recruiter' && trimmedCompany) {
+        const generatedCompanyId = new mongoose.Types.ObjectId().toString();
+        localStore.insertOne('companies', {
+          _id: generatedCompanyId,
+          id: generatedCompanyId,
+          recruiterId: generatedId,
+          name: trimmedCompany,
+          logo: null,
+          description: companyDescription ? String(companyDescription).trim() : (bio ? String(bio).trim() : ''),
+          website: '',
+          size: '',
+          industry: '',
+          location: ''
+        });
+        companyId = generatedCompanyId;
+      }
+
+      savedUser = localStore.insertOne('users', {
         _id: generatedId,
         id: generatedId,
         name: name.trim(),
@@ -107,17 +127,15 @@ const register = async (req, res) => {
         password: hashedPassword,
         role: assignedRole,
         phone: phone ? String(phone).trim() : null,
-        companyName: companyName ? String(companyName).trim() : null,
+        companyName: trimmedCompany,
+        companyId,
         bio: bio ? String(bio).trim() : null,
-        profileImage: profileImage || null,
-        createdAt: new Date().toISOString()
-      };
-      memoryUsers.set(normalizedEmail, savedUser);
+        profileImage: profileImage || null
+      });
     }
 
     const userId = savedUser._id ? savedUser._id.toString() : savedUser.id;
 
-    // Generate JWT token
     const token = generateToken({
       id: userId,
       email: savedUser.email,
@@ -137,6 +155,7 @@ const register = async (req, res) => {
         role: savedUser.role,
         phone: savedUser.phone,
         companyName: savedUser.companyName,
+        companyId: companyId ? companyId.toString() : null,
         bio: savedUser.bio,
         createdAt: savedUser.createdAt
       }
@@ -172,7 +191,7 @@ const login = async (req, res) => {
     if (isMongoConnected()) {
       user = await User.findOne({ email: normalizedEmail });
     } else {
-      user = memoryUsers.get(normalizedEmail);
+      user = localStore.findOne('users', (u) => u.email === normalizedEmail);
     }
 
     if (!user) {
@@ -182,7 +201,6 @@ const login = async (req, res) => {
       });
     }
 
-    // Verify password with bcryptjs
     const isPasswordValid = await comparePassword(password, user.password);
     if (!isPasswordValid) {
       return res.status(401).json({
@@ -193,7 +211,6 @@ const login = async (req, res) => {
 
     const userId = user._id ? user._id.toString() : user.id;
 
-    // Generate JWT token
     const token = generateToken({
       id: userId,
       email: user.email,
@@ -213,6 +230,7 @@ const login = async (req, res) => {
         role: user.role,
         phone: user.phone,
         companyName: user.companyName,
+        companyId: user.companyId ? user.companyId.toString() : null,
         bio: user.bio,
         createdAt: user.createdAt
       }
@@ -241,6 +259,5 @@ const getMe = async (req, res) => {
 module.exports = {
   register,
   login,
-  getMe,
-  memoryUsers
+  getMe
 };

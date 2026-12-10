@@ -7,6 +7,11 @@ const jobSchema = new mongoose.Schema(
       ref: 'User',
       required: [true, 'Recruiter ID is required']
     },
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null
+    },
     title: {
       type: String,
       required: [true, 'Job title is required'],
@@ -32,6 +37,16 @@ const jobSchema = new mongoose.Schema(
       enum: ['entry', 'mid', 'senior', 'lead'],
       default: 'entry'
     },
+    experience: {
+      type: String,
+      default: '',
+      trim: true
+    },
+    qualification: {
+      type: String,
+      default: '',
+      trim: true
+    },
     description: {
       type: String,
       required: [true, 'Job description is required']
@@ -39,6 +54,11 @@ const jobSchema = new mongoose.Schema(
     requirements: {
       type: String,
       default: ''
+    },
+    salary: {
+      type: String,
+      default: '',
+      trim: true
     },
     salaryMin: {
       type: Number,

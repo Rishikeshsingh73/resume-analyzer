@@ -9,34 +9,42 @@ import {
   SparklesIcon,
   ArrowRightIcon,
   AlertCircleIcon,
-  RefreshCwIcon
+  RefreshCwIcon,
+  BuildingIcon
 } from './Icons';
 import { Card, StatCard } from './ui/Card';
 import { AlertBanner } from './ui/FormControls';
 import { DashboardSkeleton, EmptyState } from './ui/StateFeedback';
 
-export const RecruiterDashboardOverview = ({ setActiveTab, onSelectJobApplicants }) => {
+export const RecruiterDashboardOverview = ({
+  setActiveTab,
+  onSelectJobApplicants,
+  onSelectCompanyApplicants
+}) => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
   const [actionSuccess, setActionSuccess] = useState('');
 
-  const fetchDashboard = useCallback(async () => {
-    setLoading(true);
+  const fetchDashboard = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const res = await recruiterAPI.getDashboard();
       setData(res);
     } catch (err) {
-      setError(err.message || 'Failed to load recruiter dashboard');
+      if (!silent) setError(err.message || 'Failed to load recruiter dashboard');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchDashboard();
+    fetchDashboard(false);
+    const handleFocus = () => fetchDashboard(true);
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, [fetchDashboard]);
 
   const handleQuickStatusUpdate = async (applicationId, newStatus) => {
@@ -81,7 +89,13 @@ export const RecruiterDashboardOverview = ({ setActiveTab, onSelectJobApplicants
     );
   }
 
-  const { recruiter = {}, metrics = {}, recentApplicants = [], recentJobs = [] } = data || {};
+  const {
+    recruiter = {},
+    companies = [],
+    metrics = {},
+    recentApplicants = [],
+    recentJobs = []
+  } = data || {};
 
   return (
     <div className="section-container">
@@ -108,7 +122,7 @@ export const RecruiterDashboardOverview = ({ setActiveTab, onSelectJobApplicants
               onClick={() => setActiveTab('applicants')}
             >
               <UsersIcon size={16} />
-              <span>Review Applicants</span>
+              <span>Received Applications</span>
             </button>
           </div>
         </div>
@@ -161,10 +175,72 @@ export const RecruiterDashboardOverview = ({ setActiveTab, onSelectJobApplicants
           icon={TargetIcon}
           iconVariant="amber"
           label="Avg. Match Score"
-          value={`${metrics.averageMatchScore || 78}%`}
+          value={`${metrics.averageMatchScore || 0}%`}
           subtext="AI Candidate Fit Rating"
         />
       </div>
+
+      {/* My Companies Quick Access */}
+      {companies.length > 0 && (
+        <Card>
+          <div className="card-header-flex">
+            <div>
+              <h3>Your Companies ({companies.length})</h3>
+              <p className="text-xs text-secondary">
+                Click any company to view candidates who applied to it, or add another company in Company Profile
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setActiveTab('company')}
+            >
+              <BuildingIcon size={14} /> Manage / Add Company
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
+            {companies.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  if (onSelectCompanyApplicants) {
+                    onSelectCompanyApplicants(c);
+                  } else {
+                    setActiveTab('applicants');
+                  }
+                }}
+                style={{
+                  flex: '1 1 220px',
+                  maxWidth: '320px',
+                  textAlign: 'left',
+                  padding: '12px 14px',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface-subtle)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px'
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.94rem', color: 'var(--text-h)' }} className="text-truncate">
+                    {c.name}
+                  </div>
+                  <div className="text-xs text-muted">
+                    {c.activeJobsCount ?? c.jobsCount ?? 0} open job{(c.activeJobsCount ?? c.jobsCount ?? 0) === 1 ? '' : 's'}
+                  </div>
+                </div>
+                <span className="badge-count" style={{ flexShrink: 0 }}>
+                  {c.applicantsCount || 0} Applied
+                </span>
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Main Grid: Recent Applicants & Active Openings */}
       <div className="dashboard-columns">
@@ -208,6 +284,7 @@ export const RecruiterDashboardOverview = ({ setActiveTab, onSelectJobApplicants
                         <div className="dash-job-title text-truncate">{app.candidateName}</div>
                         <div className="text-xs text-muted text-truncate">
                           Applied for <span className="text-accent">{app.jobTitle}</span>
+                          {app.company ? <> • <strong>{app.company}</strong></> : null}
                         </div>
                       </div>
                     </div>
@@ -217,8 +294,8 @@ export const RecruiterDashboardOverview = ({ setActiveTab, onSelectJobApplicants
                         <SparklesIcon size={12} /> {score}% Match
                       </span>
 
-                      <span className={`status-pill status-${app.status || 'applied'}`}>
-                        {app.status === 'hired' ? 'selected' : (app.status || 'applied')}
+                      <span className={`status-pill status-${app.status === 'applied' || app.status === 'under_review' ? 'pending' : (app.status || 'pending')}`}>
+                        {app.statusLabel || (app.status === 'hired' ? 'Selected' : (app.status === 'applied' || app.status === 'under_review' ? 'Pending' : (app.status || 'Pending')))}
                       </span>
 
                       <div style={{ display: 'flex', gap: '4px' }}>
@@ -319,6 +396,7 @@ export const RecruiterDashboardOverview = ({ setActiveTab, onSelectJobApplicants
                   </div>
 
                   <div className="text-xs text-muted" style={{ marginBottom: '10px' }}>
+                    {job.company ? <strong>{job.company} • </strong> : null}
                     {job.location} • {job.jobType}
                   </div>
 

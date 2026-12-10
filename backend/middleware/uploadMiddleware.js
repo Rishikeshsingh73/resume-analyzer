@@ -9,6 +9,11 @@ if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 }
 
+const LOGO_UPLOAD_DIR = path.resolve(__dirname, '..', 'uploads', 'logos');
+if (!fs.existsSync(LOGO_UPLOAD_DIR)) {
+  fs.mkdirSync(LOGO_UPLOAD_DIR, { recursive: true });
+}
+
 // Maximum file size in bytes (10MB default)
 const MAX_FILE_SIZE = parseInt(process.env.MAX_FILE_SIZE_BYTES, 10) || 10 * 1024 * 1024;
 
@@ -156,10 +161,79 @@ const uploadResumeMiddleware = (req, res, next) => {
   });
 };
 
+// Company Logo Upload Configuration (PNG, JPG, JPEG, WEBP, SVG up to 5MB)
+const ALLOWED_LOGO_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.svg'];
+const MAX_LOGO_SIZE = 5 * 1024 * 1024;
+
+const logoStorage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, LOGO_UPLOAD_DIR);
+  },
+  filename: (req, file, cb) => {
+    const rawExt = path.extname(file.originalname).toLowerCase();
+    const ext = rawExt.replace(/[^a-z0-9.]/g, '');
+    const uniqueToken = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    cb(null, `logo_${uniqueToken}${ext}`);
+  }
+});
+
+const logoFileFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname).toLowerCase();
+  const mimeType = (file.mimetype || '').toLowerCase();
+
+  if (!ALLOWED_LOGO_EXTENSIONS.includes(ext)) {
+    const err = new Error('Invalid logo file type. Only PNG, JPG, JPEG, WEBP, and SVG images are allowed.');
+    err.code = 'INVALID_LOGO_TYPE';
+    return cb(err, false);
+  }
+
+  if (mimeType && !mimeType.startsWith('image/') && mimeType !== 'application/octet-stream') {
+    const err = new Error('Invalid MIME type for company logo image.');
+    err.code = 'INVALID_LOGO_TYPE';
+    return cb(err, false);
+  }
+
+  cb(null, true);
+};
+
+const logoUpload = multer({
+  storage: logoStorage,
+  fileFilter: logoFileFilter,
+  limits: {
+    fileSize: MAX_LOGO_SIZE,
+    files: 1
+  }
+});
+
+const uploadLogoMiddleware = (req, res, next) => {
+  const singleLogo = logoUpload.single('logo');
+  singleLogo(req, res, (err) => {
+    if (err instanceof multer.MulterError) {
+      return res.status(400).json({
+        status: 'fail',
+        code: err.code || 'LOGO_UPLOAD_ERROR',
+        message:
+          err.code === 'LIMIT_FILE_SIZE'
+            ? 'Logo size exceeds maximum limit of 5MB.'
+            : `Logo upload error: ${err.message}`
+      });
+    } else if (err) {
+      return res.status(400).json({
+        status: 'fail',
+        code: err.code || 'INVALID_LOGO_TYPE',
+        message: err.message || 'Invalid logo file.'
+      });
+    }
+    next();
+  });
+};
+
 module.exports = {
   upload,
   uploadResumeMiddleware,
+  uploadLogoMiddleware,
   UPLOAD_DIR,
+  LOGO_UPLOAD_DIR,
   MAX_FILE_SIZE,
   ALLOWED_EXTENSIONS,
   ALLOWED_MIME_TYPES

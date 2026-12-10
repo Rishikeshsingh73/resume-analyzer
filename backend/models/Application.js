@@ -7,6 +7,16 @@ const applicationSchema = new mongoose.Schema(
       ref: 'Job',
       required: [true, 'Job ID is required']
     },
+    recruiterId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: [true, 'Recruiter ID is required']
+    },
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null
+    },
     candidateId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -50,8 +60,8 @@ const applicationSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['applied', 'under_review', 'shortlisted', 'rejected', 'selected', 'hired'],
-      default: 'applied'
+      enum: ['pending', 'shortlisted', 'rejected', 'applied', 'under_review', 'selected', 'hired'],
+      default: 'pending'
     },
     recruiterNotes: {
       type: String,

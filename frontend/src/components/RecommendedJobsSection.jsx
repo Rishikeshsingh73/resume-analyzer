@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { candidateAPI } from '../services/api';
+import { candidateAPI, resolveAssetUrl } from '../services/api';
 import {
   BriefcaseIcon,
   MapPinIcon,
@@ -9,16 +9,18 @@ import {
   SearchIcon,
   FilterIcon,
   EyeIcon,
-  RefreshCwIcon
+  RefreshCwIcon,
+  BuildingIcon
 } from './Icons';
 import { Card } from './ui/Card';
 import { AlertBanner, ButtonSpinner } from './ui/FormControls';
 import { CardsSkeleton, EmptyState } from './ui/StateFeedback';
 import { Modal } from './ui/Modal';
 
-export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUpload }) => {
+export const RecommendedJobsSection = ({ onNavigateToApplications, onNavigateToUpload }) => {
   const [jobs, setJobs] = useState([]);
   const [candidateSkills, setCandidateSkills] = useState([]);
+  const [hasResume, setHasResume] = useState(false);
   const [skillSource, setSkillSource] = useState('none');
   const [appliedJobIds, setAppliedJobIds] = useState(new Set());
   const [loading, setLoading] = useState(true);
@@ -27,21 +29,24 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
 
   // Filters State
   const [searchQuery, setSearchQuery] = useState('');
+  const [companyFilter, setCompanyFilter] = useState('all');
+  const [availableCompanies, setAvailableCompanies] = useState([]);
   const [locationFilter, setLocationFilter] = useState('all');
   const [skillFilter, setSkillFilter] = useState('all');
   const [experienceFilter, setExperienceFilter] = useState('all');
   const [jobTypeFilter, setJobTypeFilter] = useState('all');
   const [minOverlapFilter, setMinOverlapFilter] = useState('all');
-  const [sortBy, setSortBy] = useState('skillOverlap');
+  const [sortBy, setSortBy] = useState('matchScore');
 
   // Modal State
   const [viewingJob, setViewingJob] = useState(null);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       const params = {};
       if (searchQuery.trim()) params.search = searchQuery.trim();
+      if (companyFilter !== 'all') params.company = companyFilter;
       if (locationFilter !== 'all') params.location = locationFilter;
       if (skillFilter !== 'all') params.skill = skillFilter;
       if (experienceFilter !== 'all') params.experience = experienceFilter;
@@ -56,6 +61,10 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
       if (jobsRes.jobs) {
         setJobs(jobsRes.jobs);
       }
+      if (Array.isArray(jobsRes.companies)) {
+        setAvailableCompanies(jobsRes.companies);
+      }
+      setHasResume(Boolean(jobsRes.hasResume));
       if (Array.isArray(jobsRes.candidateExtractedSkills)) {
         setCandidateSkills(jobsRes.candidateExtractedSkills);
       }
@@ -70,14 +79,17 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
         setAppliedJobIds(idSet);
       }
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
+      if (!silent) setFeedback({ type: 'error', text: err.message });
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  }, [searchQuery, locationFilter, skillFilter, experienceFilter, jobTypeFilter, minOverlapFilter]);
+  }, [searchQuery, companyFilter, locationFilter, skillFilter, experienceFilter, jobTypeFilter, minOverlapFilter]);
 
   useEffect(() => {
-    loadData();
+    loadData(false);
+    const handleFocus = () => loadData(true);
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
   }, [loadData]);
 
   const availableLocations = useMemo(() => {
@@ -104,22 +116,24 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
   const activeFiltersCount = useMemo(() => {
     let count = 0;
     if (searchQuery.trim()) count++;
+    if (companyFilter !== 'all') count++;
     if (locationFilter !== 'all') count++;
     if (skillFilter !== 'all') count++;
     if (experienceFilter !== 'all') count++;
     if (jobTypeFilter !== 'all') count++;
     if (minOverlapFilter !== 'all') count++;
     return count;
-  }, [searchQuery, locationFilter, skillFilter, experienceFilter, jobTypeFilter, minOverlapFilter]);
+  }, [searchQuery, companyFilter, locationFilter, skillFilter, experienceFilter, jobTypeFilter, minOverlapFilter]);
 
   const clearAllFilters = () => {
     setSearchQuery('');
+    setCompanyFilter('all');
     setLocationFilter('all');
     setSkillFilter('all');
     setExperienceFilter('all');
     setJobTypeFilter('all');
     setMinOverlapFilter('all');
-    setSortBy('skillOverlap');
+    setSortBy('matchScore');
   };
 
   const handleApply = async (job) => {
@@ -127,16 +141,17 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
     setFeedback({ type: '', text: '' });
 
     try {
-      const res = await candidateAPI.applyForJob(job.id);
+      await candidateAPI.applyForJob(job.id);
       setFeedback({
         type: 'success',
-        text: `Application submitted successfully for ${job.title} at ${job.company}!`
+        text: 'Application Submitted Successfully'
       });
-      setAppliedJobIds(new Set([...appliedJobIds, job.id.toString()]));
-
-      if (onApplicationSuccess) {
-        onApplicationSuccess(res.application);
-      }
+      setAppliedJobIds((prev) => new Set([...prev, job.id.toString()]));
+      setJobs((prev) =>
+        prev.map((item) =>
+          item.id === job.id ? { ...item, hasApplied: true, applicationStatus: 'pending' } : item
+        )
+      );
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     } finally {
@@ -144,7 +159,9 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
     }
   };
 
-  const formatSalary = (min, max) => {
+  const formatSalary = (job) => {
+    if (job.salary) return job.salary;
+    const { salaryMin: min, salaryMax: max } = job;
     if (!min && !max) return 'Competitive compensation';
     const formatter = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
     if (min && max) return `₹${formatter.format(min)} - ₹${formatter.format(max)} / yr`;
@@ -154,16 +171,14 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
 
   const sortedJobs = useMemo(() => {
     const list = [...jobs];
-    if (sortBy === 'skillOverlap') {
+    if (sortBy === 'matchScore') {
+      list.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
+    } else if (sortBy === 'skillOverlap') {
       list.sort((a, b) => {
         const overlapDiff = (b.skillMatchPercentage || 0) - (a.skillMatchPercentage || 0);
         if (overlapDiff !== 0) return overlapDiff;
-        const reqDiff = (b.requiredMatchedCount || 0) - (a.requiredMatchedCount || 0);
-        if (reqDiff !== 0) return reqDiff;
         return (b.matchScore || 0) - (a.matchScore || 0);
       });
-    } else if (sortBy === 'matchScore') {
-      list.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
     } else if (sortBy === 'salary') {
       list.sort((a, b) => (b.salaryMax || 0) - (a.salaryMax || 0));
     } else if (sortBy === 'recent') {
@@ -176,12 +191,17 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
     <div className="section-container">
       <div className="section-header">
         <div>
-          <h2>AI-Matched Job Opportunities</h2>
+          <h2>Available Jobs &amp; Eligible Companies</h2>
           <p className="text-secondary">
-            Positions automatically analyzed and ranked according to your resume&apos;s skills, qualifications, and experience.
+            Explore all active jobs posted by recruiters with company details and real-time AI resume match scores.
           </p>
         </div>
-        <span className="badge-count">{sortedJobs.length} Open Roles</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadData(false)}>
+            <RefreshCwIcon size={14} /> Refresh
+          </button>
+          <span className="badge-count">{sortedJobs.length} Active Jobs</span>
+        </div>
       </div>
 
       <AlertBanner
@@ -189,6 +209,14 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
         message={feedback.text}
         onDismiss={() => setFeedback({ type: '', text: '' })}
       />
+
+      {feedback.type === 'success' && onNavigateToApplications && (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '-10px' }}>
+          <button type="button" className="btn-link text-sm" onClick={onNavigateToApplications}>
+            View in My Applications →
+          </button>
+        </div>
+      )}
 
       {/* Candidate Extracted Skills Banner */}
       <Card style={{ padding: '16px 20px', background: 'var(--surface-subtle)' }}>
@@ -198,8 +226,8 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
               <SparklesIcon size={16} className="text-accent" />
               <span style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--text-h)' }}>
                 {candidateSkills.length > 0
-                  ? `Matching jobs against ${candidateSkills.length} extracted ${skillSource === 'resume' ? 'resume' : 'profile'} skills`
-                  : 'No extracted skills found yet'}
+                  ? `AI Match computed using ${candidateSkills.length} extracted ${skillSource === 'resume' ? 'resume' : 'profile'} skills`
+                  : 'Upload your resume to calculate AI match percentages'}
               </span>
             </div>
             {candidateSkills.length > 0 ? (
@@ -217,11 +245,11 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
               </div>
             ) : (
               <p className="text-secondary text-sm">
-                Upload your resume to extract your skills and discover jobs with high skill overlap.
+                Upload your PDF or DOCX resume to unlock personalized AI resume match scores and 1-click applications.
               </p>
             )}
           </div>
-          {candidateSkills.length === 0 && onNavigateToUpload && (
+          {!hasResume && onNavigateToUpload && (
             <button type="button" className="btn btn-primary btn-sm" onClick={onNavigateToUpload}>
               Upload Resume
             </button>
@@ -236,10 +264,10 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
             <SearchIcon size={17} className="text-muted" />
             <input
               type="text"
-              placeholder="Search by job title, company, required skill, or keyword..."
+              placeholder="Search matched job, company name (e.g. Map My India), skill, or qualification..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Search recommended jobs"
+              aria-label="Search matched job or company"
             />
             {searchQuery && (
               <button
@@ -261,9 +289,9 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
               onChange={(e) => setSortBy(e.target.value)}
               aria-label="Sort jobs by"
             >
-              <option value="skillOverlap">Sort: Highest Skill Overlap</option>
-              <option value="matchScore">Sort: AI Match Score</option>
-              <option value="salary">Sort: Compensation</option>
+              <option value="matchScore">Sort: AI Match Percentage</option>
+              <option value="skillOverlap">Sort: Skill Overlap</option>
+              <option value="salary">Sort: Salary</option>
               <option value="recent">Sort: Most Recent</option>
             </select>
           </div>
@@ -282,6 +310,24 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
         </div>
 
         <div className="filter-grid">
+          <div className="filter-select-group">
+            <label htmlFor="cand-company-filter">
+              <BuildingIcon size={13} /> Company Name
+            </label>
+            <select
+              id="cand-company-filter"
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value)}
+            >
+              <option value="all">All Companies ({availableCompanies.length})</option>
+              {availableCompanies.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name} ({c.jobsCount})
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="filter-select-group">
             <label htmlFor="cand-loc-filter">
               <MapPinIcon size={13} /> Location
@@ -359,29 +405,37 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
               value={minOverlapFilter}
               onChange={(e) => setMinOverlapFilter(e.target.value)}
             >
-              <option value="all">All Matched Jobs</option>
+              <option value="all">All Active Jobs</option>
               <option value="50">High Overlap (50%+)</option>
               <option value="75">Strong Overlap (75%+)</option>
             </select>
           </div>
         </div>
 
-        {availableSkills.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-            <span className="text-xs text-muted" style={{ fontWeight: 600 }}>
-              Top Skills:
+        {availableCompanies.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border)' }}>
+            <span className="text-xs text-muted" style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+              <BuildingIcon size={13} /> Companies:
             </span>
-            {availableSkills.slice(0, 8).map((sk) => {
-              const isSelected = skillFilter.toLowerCase() === sk.toLowerCase();
+            <button
+              type="button"
+              onClick={() => setCompanyFilter('all')}
+              className={`skill-tag-sm ${companyFilter === 'all' ? 'skill-tag-matched' : ''}`}
+              style={{ cursor: 'pointer' }}
+            >
+              All ({availableCompanies.reduce((sum, c) => sum + (c.jobsCount || 0), 0)})
+            </button>
+            {availableCompanies.map((c) => {
+              const isSelected = companyFilter.toLowerCase() === c.name.toLowerCase();
               return (
                 <button
-                  key={sk}
+                  key={c.name}
                   type="button"
-                  onClick={() => setSkillFilter(isSelected ? 'all' : sk)}
+                  onClick={() => setCompanyFilter(isSelected ? 'all' : c.name)}
                   className={`skill-tag-sm ${isSelected ? 'skill-tag-matched' : ''}`}
                   style={{ cursor: 'pointer' }}
                 >
-                  {sk} {isSelected && '✓'}
+                  {c.name} ({c.jobsCount})
                 </button>
               );
             })}
@@ -395,20 +449,16 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
       ) : sortedJobs.length === 0 ? (
         <EmptyState
           icon={BriefcaseIcon}
-          title="No Job Matches Found"
+          title="No Available Jobs Found"
           description={
             activeFiltersCount > 0
-              ? 'No openings match your active search and filter combinations. Try adjusting or resetting your filters.'
-              : 'Make sure your resume is uploaded so our matching engine can calculate personalized recommendations.'
+              ? 'No active jobs match your current search and filter combinations.'
+              : 'No active jobs have been posted by recruiters yet. Check back soon!'
           }
           action={
             activeFiltersCount > 0 ? (
               <button type="button" className="btn btn-secondary" onClick={clearAllFilters}>
                 Clear All Filters
-              </button>
-            ) : onNavigateToUpload ? (
-              <button type="button" className="btn btn-primary" onClick={onNavigateToUpload}>
-                Upload Resume
               </button>
             ) : null
           }
@@ -416,22 +466,35 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
       ) : (
         <div className="jobs-grid">
           {sortedJobs.map((job) => {
-            const isApplied = appliedJobIds.has(job.id.toString());
+            const isApplied = job.hasApplied || appliedJobIds.has(job.id.toString());
             const isApplying = applyingId === job.id;
+            const logoUrl = resolveAssetUrl(job.companyLogo);
 
             return (
               <Card key={job.id} className="job-card">
                 <div className="job-card-header">
-                  <div>
-                    <h3
-                      className="job-title"
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => setViewingJob(job)}
-                    >
-                      {job.title}
-                    </h3>
-                    <p className="job-company">{job.company}</p>
+                  <div className="job-company-brand">
+                    <div className="company-logo-preview-box small">
+                      {logoUrl ? (
+                        <img src={logoUrl} alt={`${job.company} logo`} className="company-logo-img" />
+                      ) : (
+                        <span className="company-logo-monogram">
+                          {job.company ? job.company.charAt(0).toUpperCase() : 'C'}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <h3
+                        className="job-title"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setViewingJob(job)}
+                      >
+                        {job.title}
+                      </h3>
+                      <p className="job-company">{job.company}</p>
+                    </div>
                   </div>
+
                   {job.matchScore !== undefined && (
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
                       <div className="match-score-badge">
@@ -453,42 +516,23 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
                     {job.location}
                   </span>
                   <span className="job-badge">{job.jobType}</span>
-                  <span className="job-badge capitalize">{job.experienceLevel} level</span>
+                  <span className="job-badge capitalize">
+                    {job.experience || `${job.experienceLevel} level`}
+                  </span>
                 </div>
 
                 <div className="job-salary">
                   <DollarSignIcon size={14} />
-                  <span>{formatSalary(job.salaryMin, job.salaryMax)}</span>
+                  <span>{formatSalary(job)}</span>
                 </div>
 
-                <p className="job-description-excerpt">{job.description}</p>
-
-                {(job.matchReason || (job.recommendationReasons && job.recommendationReasons.length > 0)) && (
-                  <div
-                    style={{
-                      background: 'var(--accent-bg)',
-                      border: '1px solid var(--accent-border)',
-                      borderRadius: '10px',
-                      padding: '10px 12px',
-                      marginBottom: '12px'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-h)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <CheckCircleIcon size={14} className="text-green" />
-                        {job.matchReason || job.recommendationReasons[0]}
-                      </span>
-                      {job.overlapTier && job.overlapTier !== 'None' && (
-                        <span className="status-pill status-shortlisted">
-                          {job.overlapTier} Overlap
-                        </span>
-                      )}
-                    </div>
-                    {Array.isArray(job.recommendationReasons) && job.recommendationReasons.length > 1 && (
-                      <p className="text-xs text-secondary">{job.recommendationReasons[1]}</p>
-                    )}
-                  </div>
+                {job.qualification && (
+                  <p className="text-xs text-secondary" style={{ marginBottom: '8px' }}>
+                    <strong>Qualification:</strong> {job.qualification}
+                  </p>
                 )}
+
+                <p className="job-description-excerpt">{job.description}</p>
 
                 <div className="job-skills-section">
                   <span className="job-skills-label">Required Skills:</span>
@@ -501,7 +545,7 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
                         <span
                           key={skill}
                           className={`skill-tag-sm ${hasSkill ? 'skill-tag-matched' : 'skill-tag-missing'}`}
-                          title={hasSkill ? 'Matched in your resume' : 'Missing from your resume'}
+                          title={hasSkill ? 'Matched in your resume' : 'Required skill'}
                         >
                           {hasSkill ? '✓ ' : ''}{skill}
                         </span>
@@ -532,7 +576,7 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
                       style={{ flex: 1 }}
                     >
                       {isApplying && <ButtonSpinner />}
-                      <span>{isApplying ? 'Applying...' : '1-Click Quick Apply'}</span>
+                      <span>{isApplying ? 'Submitting...' : 'Apply Now'}</span>
                     </button>
                   )}
                 </div>
@@ -542,7 +586,7 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
         </div>
       )}
 
-      {/* Candidate Job Details Modal */}
+      {/* Job Details Modal */}
       <Modal
         open={Boolean(viewingJob)}
         onClose={() => setViewingJob(null)}
@@ -559,7 +603,7 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
               >
                 Close
               </button>
-              {appliedJobIds.has(viewingJob.id.toString()) ? (
+              {viewingJob.hasApplied || appliedJobIds.has(viewingJob.id.toString()) ? (
                 <button type="button" className="btn btn-applied" disabled>
                   <CheckCircleIcon size={16} /> Applied
                 </button>
@@ -572,7 +616,7 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
                 >
                   {applyingId === viewingJob.id && <ButtonSpinner />}
                   <span>
-                    {applyingId === viewingJob.id ? 'Submitting Application...' : '1-Click Quick Apply'}
+                    {applyingId === viewingJob.id ? 'Submitting...' : 'Apply Now'}
                   </span>
                 </button>
               )}
@@ -582,138 +626,75 @@ export const RecommendedJobsSection = ({ onApplicationSuccess, onNavigateToUploa
       >
         {viewingJob && (
           <div>
+            {viewingJob.companyDescription && (
+              <div style={{ marginBottom: '16px', padding: '12px 14px', borderRadius: '10px', background: 'var(--surface-subtle)', border: '1px solid var(--border)' }}>
+                <span className="text-xs text-muted" style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                  About {viewingJob.company}
+                </span>
+                <p className="text-sm text-secondary" style={{ marginTop: '4px', lineHeight: 1.5 }}>
+                  {viewingJob.companyDescription}
+                </p>
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px', alignItems: 'center' }}>
               {viewingJob.matchScore !== undefined && (
                 <div className="match-score-badge">
                   <SparklesIcon size={14} />
-                  <span>{viewingJob.matchScore}% Overall Match</span>
+                  <span>{viewingJob.matchScore}% AI Resume Match</span>
                 </div>
               )}
-              {viewingJob.skillMatchPercentage !== undefined && (
-                <span className="status-pill status-shortlisted">
-                  {viewingJob.skillMatchPercentage}% Skill Match
-                </span>
-              )}
-              <span className="job-badge capitalize">{viewingJob.experienceLevel} level</span>
+              <span className="job-badge capitalize">
+                {viewingJob.experience || `${viewingJob.experienceLevel} level`}
+              </span>
               <span className="job-badge capitalize">{viewingJob.jobType}</span>
               <span className="text-sm text-green" style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                 <DollarSignIcon size={14} />
-                {formatSalary(viewingJob.salaryMin, viewingJob.salaryMax)}
+                {formatSalary(viewingJob)}
               </span>
             </div>
 
-            {viewingJob.matchScore !== undefined && (
-              <div
-                style={{
-                  background: 'var(--surface-subtle)',
-                  border: '1px solid var(--border)',
-                  borderRadius: '12px',
-                  padding: '16px',
-                  marginBottom: '18px'
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
-                  <h4 style={{ fontSize: '0.94rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <SparklesIcon size={16} className="text-accent" />
-                    Explainable Match Breakdown
-                  </h4>
-                  {viewingJob.matchRating && (
-                    <span className="text-xs text-accent" style={{ fontWeight: 700 }}>
-                      {viewingJob.matchRating}
-                    </span>
-                  )}
-                </div>
-
-                {viewingJob.matchBreakdown?.summary && (
-                  <p className="text-xs text-secondary" style={{ marginBottom: '12px', lineHeight: 1.5 }}>
-                    {viewingJob.matchBreakdown.summary}
-                  </p>
-                )}
-
-                {Array.isArray(viewingJob.recommendationReasons) && viewingJob.recommendationReasons.length > 0 && (
-                  <div style={{ marginBottom: '12px', padding: '10px 12px', borderRadius: '8px', background: 'var(--accent-bg)', border: '1px solid var(--accent-border)' }}>
-                    <span className="text-xs" style={{ fontWeight: 700, color: 'var(--text-h)', display: 'block', marginBottom: '4px' }}>
-                      Why This Job Is Recommended:
-                    </span>
-                    <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.78rem', color: 'var(--text)', lineHeight: 1.5 }}>
-                      {viewingJob.recommendationReasons.map((reason, idx) => (
-                        <li key={idx}>{reason}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {Array.isArray(viewingJob.matchBreakdown?.components) && viewingJob.matchBreakdown.components.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '14px' }}>
-                    {viewingJob.matchBreakdown.components.map((comp) => {
-                      const pct = comp.maxScore > 0 ? Math.min(100, (comp.score / comp.maxScore) * 100) : 0;
-                      return (
-                        <div key={comp.key}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', fontWeight: 600, marginBottom: '4px' }}>
-                            <span>{comp.label} ({comp.weightPercentage}% weight)</span>
-                            <span>{comp.score} / {comp.maxScore} pts ({comp.rawPercentage}%)</span>
-                          </div>
-                          <div className="progress-bar-bg">
-                            <div className="progress-bar-fill fill-accent" style={{ width: `${pct}%` }}></div>
-                          </div>
-                          <p className="text-xs text-muted" style={{ marginTop: '3px' }}>{comp.details}</p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div>
-                    <span className="text-xs text-green" style={{ fontWeight: 600, display: 'block', marginBottom: '4px' }}>
-                      ✓ Matched Skills ({viewingJob.matchedSkills?.length || 0}):
-                    </span>
-                    <div className="skills-cloud">
-                      {(viewingJob.matchedSkills || []).length > 0 ? (
-                        viewingJob.matchedSkills.map((sk) => (
-                          <span key={sk} className="skill-tag-sm skill-tag-matched">
-                            ✓ {sk}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="text-xs text-muted">No matched job skills found in resume.</span>
-                      )}
-                    </div>
-                  </div>
-
-                  {viewingJob.missingSkills && viewingJob.missingSkills.length > 0 && (
-                    <div>
-                      <span className="text-xs text-danger" style={{ fontWeight: 600, display: 'block', marginBottom: '4px' }}>
-                        Missing / Recommended Skills ({viewingJob.missingSkills.length}):
-                      </span>
-                      <div className="skills-cloud">
-                        {viewingJob.missingSkills.map((sk) => (
-                          <span key={sk} className="skill-tag-sm skill-tag-missing">
-                            + {sk}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
+            {viewingJob.qualification && (
+              <div style={{ marginBottom: '14px' }}>
+                <h4 style={{ fontSize: '0.94rem', marginBottom: '4px' }}>Qualification</h4>
+                <p className="text-sm text-secondary">{viewingJob.qualification}</p>
               </div>
             )}
 
             <div style={{ marginBottom: '16px' }}>
-              <h4 style={{ fontSize: '0.96rem', marginBottom: '6px' }}>Role Overview</h4>
+              <h4 style={{ fontSize: '0.96rem', marginBottom: '6px' }}>Job Description</h4>
               <p className="text-sm text-secondary" style={{ whiteSpace: 'pre-line', lineHeight: 1.55 }}>
                 {viewingJob.description}
               </p>
             </div>
 
             {viewingJob.requirements && (
-              <div>
-                <h4 style={{ fontSize: '0.96rem', marginBottom: '6px' }}>Qualifications & Requirements</h4>
+              <div style={{ marginBottom: '16px' }}>
+                <h4 style={{ fontSize: '0.96rem', marginBottom: '6px' }}>Additional Requirements</h4>
                 <p className="text-sm text-secondary" style={{ whiteSpace: 'pre-line', lineHeight: 1.55 }}>
                   {viewingJob.requirements}
                 </p>
               </div>
             )}
+
+            <div>
+              <h4 style={{ fontSize: '0.94rem', marginBottom: '8px' }}>Required Skills</h4>
+              <div className="skills-cloud">
+                {(viewingJob.requiredSkills || []).map((sk) => {
+                  const hasSkill = viewingJob.matchedSkills?.some(
+                    (ms) => ms.toLowerCase() === sk.toLowerCase()
+                  );
+                  return (
+                    <span
+                      key={sk}
+                      className={`skill-tag-sm ${hasSkill ? 'skill-tag-matched' : 'skill-tag-missing'}`}
+                    >
+                      {hasSkill ? '✓ ' : ''}{sk}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </Modal>

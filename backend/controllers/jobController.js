@@ -1,42 +1,15 @@
 const mongoose = require('mongoose');
 const Job = require('../models/Job');
+const Company = require('../models/Company');
 const Application = require('../models/Application');
 const Resume = require('../models/Resume');
 const ResumeAnalysis = require('../models/ResumeAnalysis');
+const localStore = require('../utils/localStore');
 const { matchResumeWithJob } = require('../utils/atsAnalyzer');
 const aiService = require('../services/aiService');
-const {
-  memoryApplications,
-  memoryResumes,
-  DEFAULT_JOBS
-} = require('./candidateController');
-const { memoryRecruiterJobs } = require('./recruiterController');
 
-/**
- * Check if MongoDB Atlas is currently connected
- */
-const isMongoConnected = () => {
-  return mongoose.connection.readyState === 1;
-};
+const isMongoConnected = () => mongoose.connection.readyState === 1;
 
-/**
- * Helper to get all current in-memory jobs (combines DEFAULT_JOBS + custom created jobs)
- */
-const getAllMemoryJobs = () => {
-  const customJobs = Array.from(memoryRecruiterJobs.values());
-  const combined = [...DEFAULT_JOBS];
-  for (const cj of customJobs) {
-    const cjId = (cj._id || cj.id).toString();
-    if (!combined.some((j) => (j._id || j.id).toString() === cjId)) {
-      combined.unshift(cj);
-    }
-  }
-  return combined;
-};
-
-/**
- * Helper to normalize skills format
- */
 const formatSkillsArray = (skills = []) => {
   if (!Array.isArray(skills)) return [];
   return skills.map((s) => {
@@ -51,10 +24,28 @@ const formatSkillsArray = (skills = []) => {
   });
 };
 
+const loadCompaniesMap = async () => {
+  const byId = new Map();
+  const byRecruiter = new Map();
+  if (isMongoConnected()) {
+    const companies = await Company.find({});
+    companies.forEach((c) => {
+      byId.set(c._id.toString(), c);
+      if (c.recruiterId) byRecruiter.set(c.recruiterId.toString(), c);
+    });
+  } else {
+    const companies = localStore.findAll('companies');
+    companies.forEach((c) => {
+      byId.set(localStore.getId(c), c);
+      if (c.recruiterId) byRecruiter.set(String(c.recruiterId), c);
+    });
+  }
+  return { byId, byRecruiter };
+};
+
 /**
- * @desc Get all jobs with multi-dimensional filtering (search, location, skill, experience, jobType, status)
+ * @desc Get all jobs with multi-dimensional filtering
  * @route GET /api/jobs
- * @access Public / Authenticated (Candidate/Recruiter)
  */
 const getJobs = async (req, res) => {
   try {
@@ -82,7 +73,6 @@ const getJobs = async (req, res) => {
     const typeFilter = (jobType || '').trim().toLowerCase();
     const statusFilter = (status || 'active').trim().toLowerCase();
 
-    // Skill filter: supports comma-separated or single skill
     const skillTerms = (skills || skill || '')
       .split(',')
       .map((s) => s.trim().toLowerCase())
@@ -91,11 +81,10 @@ const getJobs = async (req, res) => {
     let rawJobs = [];
     let applications = [];
 
-    // Optional candidate skills for match scoring if user is authenticated candidate
     let candidateSkills = null;
     let candidateResume = null;
     let candidateAtsScore = null;
-    let candidateAppliedJobIds = new Set();
+    const candidateAppliedJobIds = new Set();
 
     if (req.user) {
       const userId = req.user._id ? req.user._id.toString() : req.user.id;
@@ -111,28 +100,31 @@ const getJobs = async (req, res) => {
           const userApps = await Application.find({ candidateId: userId }).select('jobId');
           userApps.forEach((app) => candidateAppliedJobIds.add(app.jobId.toString()));
         } else {
-          const resume = memoryResumes.get(userId);
+          const userResumes = localStore
+            .findAll('resumes', (r) => String(r.userId) === userId)
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+          const resume = userResumes[0] || null;
           if (resume && resume.parsedData?.skills) {
             candidateResume = resume;
             candidateSkills = resume.parsedData.skills;
+            const resumeId = localStore.getId(resume);
+            const analyses = localStore
+              .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+              .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+            candidateAtsScore = analyses[0]?.atsScore ?? null;
           }
-          Array.from(memoryApplications.values())
-            .filter((app) => (app.candidateId || '').toString() === userId)
-            .forEach((app) => candidateAppliedJobIds.add((app.jobId || '').toString()));
+          localStore
+            .findAll('applications', (app) => String(app.candidateId) === userId)
+            .forEach((app) => candidateAppliedJobIds.add(String(app.jobId)));
         }
       }
     }
 
     if (isMongoConnected()) {
-      // Build MongoDB query
       const query = {};
-
-      // Status filter
       if (statusFilter !== 'all') {
         query.status = statusFilter;
       }
-
-      // Keyword search across title, company, description, requirements
       if (searchTerm) {
         query.$or = [
           { title: { $regex: searchTerm, $options: 'i' } },
@@ -141,8 +133,6 @@ const getJobs = async (req, res) => {
           { requirements: { $regex: searchTerm, $options: 'i' } }
         ];
       }
-
-      // Location filter
       if (locFilter && locFilter !== 'all') {
         if (locFilter === 'remote') {
           query.$or = (query.$or || []).concat([
@@ -153,26 +143,18 @@ const getJobs = async (req, res) => {
           query.location = { $regex: locFilter, $options: 'i' };
         }
       }
-
-      // Experience Level filter
       if (expFilter && expFilter !== 'all') {
         query.experienceLevel = expFilter;
       }
-
-      // Job Type filter
       if (typeFilter && typeFilter !== 'all') {
         query.jobType = typeFilter;
       }
-
-      // Salary filters
       if (salaryMin) {
         query.salaryMax = { $gte: Number(salaryMin) };
       }
       if (salaryMax) {
         query.salaryMin = { $lte: Number(salaryMax) };
       }
-
-      // Skills filter
       if (skillTerms.length > 0) {
         query['skills.name'] = {
           $in: skillTerms.map((s) => new RegExp(s, 'i'))
@@ -183,21 +165,17 @@ const getJobs = async (req, res) => {
       sortOptions[sortBy] = sortOrder === 'asc' ? 1 : -1;
 
       rawJobs = await Job.find(query).sort(sortOptions);
-
-      // Fetch applications counts
       const jobIds = rawJobs.map((j) => j._id);
       applications = await Application.find({ jobId: { $in: jobIds } }).select('jobId');
     } else {
-      // Offline in-memory filtering
-      const allJobs = getAllMemoryJobs();
+      const allJobs = localStore
+        .findAll('jobs')
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
       rawJobs = allJobs.filter((job) => {
-        // Status filter
         if (statusFilter !== 'all' && (job.status || 'active').toLowerCase() !== statusFilter) {
           return false;
         }
-
-        // Search filter
         if (searchTerm) {
           const matchTitle = (job.title || '').toLowerCase().includes(searchTerm);
           const matchCompany = (job.company || '').toLowerCase().includes(searchTerm);
@@ -211,8 +189,6 @@ const getJobs = async (req, res) => {
             return false;
           }
         }
-
-        // Location filter
         if (locFilter && locFilter !== 'all') {
           const locStr = (job.location || '').toLowerCase();
           const isJobRemote = locStr.includes('remote') || (job.jobType || '').toLowerCase() === 'remote';
@@ -222,30 +198,18 @@ const getJobs = async (req, res) => {
             return false;
           }
         }
-
-        // Experience Level filter
-        if (expFilter && expFilter !== 'all') {
-          if ((job.experienceLevel || '').toLowerCase() !== expFilter) {
-            return false;
-          }
+        if (expFilter && expFilter !== 'all' && (job.experienceLevel || '').toLowerCase() !== expFilter) {
+          return false;
         }
-
-        // Job Type filter
-        if (typeFilter && typeFilter !== 'all') {
-          if ((job.jobType || '').toLowerCase() !== typeFilter) {
-            return false;
-          }
+        if (typeFilter && typeFilter !== 'all' && (job.jobType || '').toLowerCase() !== typeFilter) {
+          return false;
         }
-
-        // Salary range filters
         if (salaryMin && job.salaryMax && Number(job.salaryMax) < Number(salaryMin)) {
           return false;
         }
         if (salaryMax && job.salaryMin && Number(job.salaryMin) > Number(salaryMax)) {
           return false;
         }
-
-        // Skill terms filter
         if (skillTerms.length > 0) {
           const jobSkillNames = (job.skills || []).map((s) => {
             const name = typeof s === 'string' ? s : s.name;
@@ -256,14 +220,14 @@ const getJobs = async (req, res) => {
           );
           if (!hasMatchingSkill) return false;
         }
-
         return true;
       });
 
-      applications = Array.from(memoryApplications.values());
+      applications = localStore.findAll('applications');
     }
 
-    // Format jobs with calculated metadata and match scores
+    const { byId: companyById, byRecruiter: companyByRecruiter } = await loadCompaniesMap();
+
     const formattedJobs = rawJobs.map((job) => {
       const jobIdStr = (job._id || job.id).toString();
       const jobAppsCount = applications.filter((app) => {
@@ -273,6 +237,10 @@ const getJobs = async (req, res) => {
 
       const formattedSkills = formatSkillsArray(job.skills);
       const skillNames = formattedSkills.map((s) => s.name);
+
+      const cid = job.companyId ? String(job.companyId._id || job.companyId) : '';
+      const rid = job.recruiterId ? String(job.recruiterId._id || job.recruiterId) : '';
+      const comp = (cid && companyById.get(cid)) || (rid && companyByRecruiter.get(rid)) || null;
 
       let matchScore = null;
       let skillMatchPercentage = null;
@@ -314,14 +282,20 @@ const getJobs = async (req, res) => {
 
       return {
         id: jobIdStr,
-        recruiterId: job.recruiterId ? (job.recruiterId._id || job.recruiterId).toString() : null,
+        recruiterId: rid || null,
+        companyId: comp ? (comp._id || comp.id).toString() : (cid || null),
         title: job.title,
-        company: job.company,
+        company: comp?.name || job.company,
+        companyLogo: comp?.logo || null,
+        companyDescription: comp?.description || '',
         location: job.location,
         jobType: job.jobType || 'full-time',
         experienceLevel: job.experienceLevel || 'entry',
+        experience: job.experience || '',
+        qualification: job.qualification || '',
         description: job.description,
         requirements: job.requirements || '',
+        salary: job.salary || '',
         salaryMin: job.salaryMin || null,
         salaryMax: job.salaryMax || null,
         status: job.status || 'active',
@@ -345,12 +319,10 @@ const getJobs = async (req, res) => {
       };
     });
 
-    // If sorting by matchScore descending
     if (sortBy === 'matchScore' && candidateSkills) {
       formattedJobs.sort((a, b) => (b.matchScore || 0) - (a.matchScore || 0));
     }
 
-    // Pagination
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.max(1, parseInt(limit, 10) || 50);
     const totalCount = formattedJobs.length;
@@ -383,9 +355,8 @@ const getJobs = async (req, res) => {
 };
 
 /**
- * @desc Get dynamic filter metadata (unique locations, popular skills, experience levels, types, salary range)
+ * @desc Get dynamic filter metadata
  * @route GET /api/jobs/filters
- * @access Public / Authenticated
  */
 const getJobFilters = async (req, res) => {
   try {
@@ -394,10 +365,9 @@ const getJobFilters = async (req, res) => {
     if (isMongoConnected()) {
       jobs = await Job.find({ status: 'active' }).select('location jobType experienceLevel skills salaryMin salaryMax');
     } else {
-      jobs = getAllMemoryJobs().filter((j) => (j.status || 'active') === 'active');
+      jobs = localStore.findAll('jobs', (j) => (j.status || 'active') === 'active');
     }
 
-    // Extract unique locations
     const locationsSet = new Set();
     const skillsMap = new Map();
     let minSalary = Infinity;
@@ -405,20 +375,15 @@ const getJobFilters = async (req, res) => {
 
     jobs.forEach((job) => {
       if (job.location) {
-        // Clean and add location
-        const loc = job.location.trim();
-        locationsSet.add(loc);
+        locationsSet.add(job.location.trim());
       }
-
       if (job.salaryMin && Number(job.salaryMin) > 0) {
         minSalary = Math.min(minSalary, Number(job.salaryMin));
       }
       if (job.salaryMax && Number(job.salaryMax) > 0) {
         maxSalary = Math.max(maxSalary, Number(job.salaryMax));
       }
-
-      const jobSkills = job.skills || [];
-      jobSkills.forEach((s) => {
+      (job.skills || []).forEach((s) => {
         const sName = typeof s === 'string' ? s.trim() : (s.name || '').trim();
         if (sName) {
           skillsMap.set(sName, (skillsMap.get(sName) || 0) + 1);
@@ -426,7 +391,6 @@ const getJobFilters = async (req, res) => {
       });
     });
 
-    // Sort popular skills by frequency
     const popularSkills = Array.from(skillsMap.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([name, count]) => ({ name, count }));
@@ -467,7 +431,6 @@ const getJobFilters = async (req, res) => {
 /**
  * @desc Get single job detail by ID
  * @route GET /api/jobs/:id
- * @access Public / Authenticated
  */
 const getJobById = async (req, res) => {
   try {
@@ -483,12 +446,9 @@ const getJobById = async (req, res) => {
         }
       }
     } else {
-      const allJobs = getAllMemoryJobs();
-      job = allJobs.find((j) => (j._id || j.id).toString() === id);
+      job = localStore.findOne('jobs', (j) => localStore.getId(j) === String(id));
       if (job) {
-        applicantsCount = Array.from(memoryApplications.values()).filter(
-          (app) => (app.jobId || '').toString() === id
-        ).length;
+        applicantsCount = localStore.findAll('applications', (app) => String(app.jobId) === String(id)).length;
       }
     }
 
@@ -499,9 +459,13 @@ const getJobById = async (req, res) => {
       });
     }
 
+    const { byId: companyById, byRecruiter: companyByRecruiter } = await loadCompaniesMap();
+    const cid = job.companyId ? String(job.companyId._id || job.companyId) : '';
+    const rid = job.recruiterId ? String(job.recruiterId._id || job.recruiterId) : '';
+    const comp = (cid && companyById.get(cid)) || (rid && companyByRecruiter.get(rid)) || null;
+
     const formattedSkills = formatSkillsArray(job.skills);
 
-    // If authenticated candidate, compute match details
     let matchScore = null;
     let skillMatchPercentage = null;
     let weightedSkillMatchPercentage = null;
@@ -529,11 +493,22 @@ const getJobById = async (req, res) => {
         const existingApp = await Application.findOne({ jobId: job._id, candidateId: userId });
         hasApplied = !!existingApp;
       } else {
-        resume = memoryResumes.get(userId);
-        hasApplied = Array.from(memoryApplications.values()).some(
-          (app) =>
-            (app.candidateId || '').toString() === userId &&
-            (app.jobId || '').toString() === id
+        const userResumes = localStore
+          .findAll('resumes', (r) => String(r.userId) === userId)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        resume = userResumes[0] || null;
+        if (resume) {
+          const resumeId = localStore.getId(resume);
+          const analyses = localStore
+            .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+          atsScore = analyses[0]?.atsScore ?? null;
+        }
+        hasApplied = Boolean(
+          localStore.findOne(
+            'applications',
+            (app) => String(app.candidateId) === userId && String(app.jobId) === String(id)
+          )
         );
       }
 
@@ -568,14 +543,20 @@ const getJobById = async (req, res) => {
       status: 'success',
       job: {
         id: (job._id || job.id).toString(),
-        recruiterId: job.recruiterId ? (job.recruiterId._id || job.recruiterId).toString() : null,
+        recruiterId: rid || null,
+        companyId: comp ? (comp._id || comp.id).toString() : (cid || null),
         title: job.title,
-        company: job.company,
+        company: comp?.name || job.company,
+        companyLogo: comp?.logo || null,
+        companyDescription: comp?.description || '',
         location: job.location,
         jobType: job.jobType,
         experienceLevel: job.experienceLevel,
+        experience: job.experience || '',
+        qualification: job.qualification || '',
         description: job.description,
         requirements: job.requirements || '',
+        salary: job.salary || '',
         salaryMin: job.salaryMin,
         salaryMax: job.salaryMax,
         status: job.status,
@@ -609,271 +590,16 @@ const getJobById = async (req, res) => {
 };
 
 /**
- * @desc Create a new job opening
+ * @desc Create a new job opening (delegates to shared recruiter logic)
  * @route POST /api/jobs
- * @access Private (Recruiter / Admin)
  */
-const createJob = async (req, res) => {
-  try {
-    const recruiterId = req.user._id ? req.user._id.toString() : req.user.id;
-    const {
-      title,
-      company,
-      location,
-      jobType = 'full-time',
-      experienceLevel = 'entry',
-      description,
-      requirements = '',
-      salaryMin,
-      salaryMax,
-      status = 'active',
-      skills = []
-    } = req.body;
-
-    if (!title || !description || !location) {
-      return res.status(400).json({
-        status: 'fail',
-        message: 'Title, location, and description are required.'
-      });
-    }
-
-    const companyName = company || req.user.companyName || 'TechCorp Solutions';
-    const formattedSkills = formatSkillsArray(skills);
-
-    let savedJob;
-
-    if (isMongoConnected()) {
-      savedJob = await Job.create({
-        recruiterId,
-        title: title.trim(),
-        company: companyName.trim(),
-        location: location.trim(),
-        jobType,
-        experienceLevel,
-        description: description.trim(),
-        requirements: requirements.trim(),
-        salaryMin: salaryMin ? Number(salaryMin) : null,
-        salaryMax: salaryMax ? Number(salaryMax) : null,
-        status,
-        skills: formattedSkills
-      });
-    } else {
-      const generatedId = new mongoose.Types.ObjectId().toString();
-      savedJob = {
-        _id: generatedId,
-        id: generatedId,
-        recruiterId,
-        title: title.trim(),
-        company: companyName.trim(),
-        location: location.trim(),
-        jobType,
-        experienceLevel,
-        description: description.trim(),
-        requirements: requirements.trim(),
-        salaryMin: salaryMin ? Number(salaryMin) : null,
-        salaryMax: salaryMax ? Number(salaryMax) : null,
-        status,
-        skills: formattedSkills,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-      memoryRecruiterJobs.set(generatedId, savedJob);
-      DEFAULT_JOBS.unshift(savedJob);
-    }
-
-    return res.status(201).json({
-      status: 'success',
-      message: 'Job posting created successfully',
-      job: {
-        id: (savedJob._id || savedJob.id).toString(),
-        title: savedJob.title,
-        company: savedJob.company,
-        location: savedJob.location,
-        jobType: savedJob.jobType,
-        experienceLevel: savedJob.experienceLevel,
-        description: savedJob.description,
-        requirements: savedJob.requirements,
-        salaryMin: savedJob.salaryMin,
-        salaryMax: savedJob.salaryMax,
-        status: savedJob.status,
-        skills: savedJob.skills,
-        applicantsCount: 0,
-        createdAt: savedJob.createdAt
-      }
-    });
-  } catch (error) {
-    console.error('Create Job Error:', error);
-    return res.status(500).json({
-      status: 'error',
-      message: 'Failed to create job posting',
-      error: error.message
-    });
-  }
-};
+const recruiterController = require('./recruiterController');
+const createJob = recruiterController.createJob;
+const updateJob = recruiterController.updateJob;
+const deleteJob = recruiterController.deleteJob;
 
 /**
- * @desc Update an existing job opening
- * @route PUT /api/jobs/:id
- * @access Private (Recruiter / Admin)
- */
-const updateJob = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const recruiterId = req.user._id ? req.user._id.toString() : req.user.id;
-    const updates = { ...req.body };
-
-    if (updates.skills && Array.isArray(updates.skills)) {
-      updates.skills = formatSkillsArray(updates.skills);
-    }
-    if (updates.salaryMin !== undefined) {
-      updates.salaryMin = updates.salaryMin ? Number(updates.salaryMin) : null;
-    }
-    if (updates.salaryMax !== undefined) {
-      updates.salaryMax = updates.salaryMax ? Number(updates.salaryMax) : null;
-    }
-
-    let updatedJob = null;
-
-    if (isMongoConnected()) {
-      // Find job first to check ownership if recruiter
-      const existingJob = await Job.findById(id);
-      if (!existingJob) {
-        return res.status(404).json({
-          status: 'fail',
-          message: 'Job posting not found'
-        });
-      }
-
-      // Check ownership unless admin
-      if (req.user.role !== 'admin' && existingJob.recruiterId.toString() !== recruiterId) {
-        return res.status(403).json({
-          status: 'fail',
-          message: 'You are not authorized to update this job posting'
-        });
-      }
-
-      updatedJob = await Job.findByIdAndUpdate(
-        id,
-        { $set: updates },
-        { new: true, runValidators: true }
-      );
-    } else {
-      const allJobs = getAllMemoryJobs();
-      const existing =
-        memoryRecruiterJobs.get(id) ||
-        allJobs.find((j) => (j._id || j.id).toString() === id);
-
-      if (!existing) {
-        return res.status(404).json({
-          status: 'fail',
-          message: 'Job posting not found'
-        });
-      }
-
-      updatedJob = {
-        ...existing,
-        ...updates,
-        _id: id,
-        id,
-        updatedAt: new Date().toISOString()
-      };
-
-      memoryRecruiterJobs.set(id, updatedJob);
-
-      const defIdx = DEFAULT_JOBS.findIndex((j) => (j._id || j.id).toString() === id);
-      if (defIdx !== -1) {
-        DEFAULT_JOBS[defIdx] = updatedJob;
-      }
-    }
-
-    return res.status(200).json({
-      status: 'success',
-      message: 'Job posting updated successfully',
-      job: {
-        id: (updatedJob._id || updatedJob.id).toString(),
-        title: updatedJob.title,
-        company: updatedJob.company,
-        location: updatedJob.location,
-        jobType: updatedJob.jobType,
-        experienceLevel: updatedJob.experienceLevel,
-        description: updatedJob.description,
-        requirements: updatedJob.requirements,
-        salaryMin: updatedJob.salaryMin,
-        salaryMax: updatedJob.salaryMax,
-        status: updatedJob.status,
-        skills: updatedJob.skills,
-        updatedAt: updatedJob.updatedAt || updatedJob.createdAt
-      }
-    });
-  } catch (error) {
-    console.error('Update Job Error:', error);
-    return res.status(500).json({
-      status: 'error',
-      message: 'Failed to update job posting',
-      error: error.message
-    });
-  }
-};
-
-/**
- * @desc Delete a job posting and its applications
- * @route DELETE /api/jobs/:id
- * @access Private (Recruiter / Admin)
- */
-const deleteJob = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const recruiterId = req.user._id ? req.user._id.toString() : req.user.id;
-
-    if (isMongoConnected()) {
-      const existingJob = await Job.findById(id);
-      if (!existingJob) {
-        return res.status(404).json({
-          status: 'fail',
-          message: 'Job posting not found'
-        });
-      }
-
-      if (req.user.role !== 'admin' && existingJob.recruiterId.toString() !== recruiterId) {
-        return res.status(403).json({
-          status: 'fail',
-          message: 'You are not authorized to delete this job posting'
-        });
-      }
-
-      await Job.findByIdAndDelete(id);
-      await Application.deleteMany({ jobId: id });
-    } else {
-      memoryRecruiterJobs.delete(id);
-      const defIdx = DEFAULT_JOBS.findIndex((j) => (j._id || j.id).toString() === id);
-      if (defIdx !== -1) {
-        DEFAULT_JOBS.splice(defIdx, 1);
-      }
-
-      // Remove applications for this job in memory
-      for (const [appId, app] of memoryApplications.entries()) {
-        if ((app.jobId || '').toString() === id) {
-          memoryApplications.delete(appId);
-        }
-      }
-    }
-
-    return res.status(200).json({
-      status: 'success',
-      message: 'Job posting and associated applications removed successfully'
-    });
-  } catch (error) {
-    console.error('Delete Job Error:', error);
-    return res.status(500).json({
-      status: 'error',
-      message: 'Failed to delete job posting',
-      error: error.message
-    });
-  }
-};
-
-/**
- * @desc Compare resume skills (or resume text) against a job or custom required skills
+ * @desc Compare resume skills against a job or custom required skills
  * @route POST /api/jobs/compare-skills
  * @route POST /api/jobs/:id/compare
  */
@@ -898,7 +624,7 @@ const compareSkillsForJob = async (req, res) => {
           job = await Job.findById(jobId);
         }
       } else {
-        job = getAllMemoryJobs().find((j) => (j._id || j.id).toString() === jobId.toString()) || null;
+        job = localStore.findOne('jobs', (j) => localStore.getId(j) === String(jobId));
       }
       if (!job) {
         return res.status(404).json({
@@ -923,7 +649,17 @@ const compareSkillsForJob = async (req, res) => {
           effectiveAtsScore = analysis?.atsScore ?? null;
         }
       } else {
-        resume = memoryResumes.get(userId) || null;
+        const userResumes = localStore
+          .findAll('resumes', (r) => String(r.userId) === userId)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        resume = userResumes[0] || null;
+        if (resume && effectiveAtsScore === null) {
+          const resumeId = localStore.getId(resume);
+          const analyses = localStore
+            .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+            .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+          effectiveAtsScore = analyses[0]?.atsScore ?? null;
+        }
       }
       if (resume) {
         effectiveResumeSkills = resume.parsedData?.skills || [];

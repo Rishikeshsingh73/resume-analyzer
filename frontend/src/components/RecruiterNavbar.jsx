@@ -11,16 +11,16 @@ import { DashboardLayout } from './ui/DashboardLayout';
 export const RecruiterNavbar = ({
   activeTab,
   setActiveTab,
-  companyName = 'TechCorp Solutions',
+  companyName = '',
   children
 }) => {
-  const { user, logout, switchRole } = useAuth();
+  const { user, logout } = useAuth();
 
   const navItems = [
     { id: 'overview', label: 'Overview', shortLabel: 'Home', icon: LayoutDashboardIcon },
     { id: 'company', label: 'Company Profile', shortLabel: 'Company', icon: BuildingIcon },
     { id: 'jobs', label: 'Manage Jobs', shortLabel: 'Jobs', icon: BriefcaseIcon },
-    { id: 'applicants', label: 'Applicants & Matches', shortLabel: 'Applicants', icon: UsersIcon }
+    { id: 'applicants', label: 'Received Applications', shortLabel: 'Applicants', icon: UsersIcon }
   ];
 
   return (
@@ -33,10 +33,8 @@ export const RecruiterNavbar = ({
       activeTab={activeTab}
       onSelectTab={setActiveTab}
       userName={user?.name || 'Recruiter'}
-      userMeta={user?.companyName || companyName}
+      userMeta={companyName || user?.companyName || 'Set Company Profile'}
       userInitial={user?.name ? user.name.charAt(0).toUpperCase() : 'R'}
-      switchRoleLabel="Candidate View"
-      onSwitchRole={() => switchRole('candidate')}
       onLogout={logout}
       footerText="© 2026 SmartRecruit AI • Intelligent Talent Screening & Match Scoring"
     >

@@ -1,90 +1,152 @@
-# Cloud Deployment & Production Verification Guide
+# Live Production Deployment & Verification Guide
 
 This project uses a decoupled 4-tier cloud architecture:
 
 | Component | Folder | Recommended Host | Port / Runtime |
 |---|---|---|---|
 | **Database** | `database/` (Mongoose ODM) | **MongoDB Atlas** (M0 Free / Dedicated) | Managed TLS (`mongodb+srv://`) |
-| **AI Microservice** | `ai-resume-analyzer/` | **Render** or **Railway** (Docker / Python 3.14) | FastAPI + Uvicorn (`$PORT`) |
-| **Backend API** | `backend/` | **Render** or **Railway** (Node.js 22) | Express 5 (`$PORT`) |
+| **AI Microservice** | `ai-resume-analyzer/` | **Render** or **Railway** (Docker / Python 3.14) | FastAPI + Uvicorn (Port `8000` locally, `$PORT` in cloud) |
+| **Backend API** | `backend/` | **Render** or **Railway** (Node.js 20+) | Express 5 (Port `5000` locally, `$PORT` in cloud) |
 | **Frontend SPA** | `frontend/` | **Vercel** | Vite React static build (`dist/`) |
+
+> **Security Note:** Never commit `.env` files, database passwords, or `JWT_SECRET` values to Git. `.gitignore` excludes all `.env` files, `node_modules/`, `venv/`, runtime uploads, and local fallback DB snapshots. Set all secrets directly in your hosting provider's dashboard.
 
 ---
 
-## 1. Database — MongoDB Atlas
+## Step 1: Database — MongoDB Atlas Setup
 
-1. Create or open your cluster in [MongoDB Atlas](https://cloud.mongodb.com).
-2. Under **Database Access**, ensure a user exists with `readWriteAnyDatabase` (or `readWrite` on `resume_analyzer`).
-3. Under **Network Access**, allow your Backend host outbound IPs (or `0.0.0.0/0` if using dynamic Render/Railway IPs).
-4. Copy the connection string:
+1. Sign in to [MongoDB Atlas](https://cloud.mongodb.com) and create or open your cluster.
+2. Go to **Database Access** → **Add New Database User**:
+   - Create a dedicated username and strong password (avoid special characters like `@`, `:`, `/` unless URL-encoded).
+   - Grant `readWrite` access to the `resume_analyzer` database (or `readWriteAnyDatabase`).
+3. Go to **Network Access** → **Add IP Address**:
+   - For local testing from your machine: add your current public IP address.
+   - For cloud hosting on Render / Railway (which use dynamic outbound IPs unless static IPs are configured): allow `0.0.0.0/0` (or add your provider's static outbound IP ranges).
+4. Go to **Database** → **Connect** → **Drivers (Node.js)** and copy your connection string:
    ```text
    mongodb+srv://<username>:<password>@<cluster-host>/resume_analyzer?retryWrites=true&w=majority
+   ```
+5. Verify your local Atlas connection without exposing secrets:
+   ```bash
+   cd backend
+   npm run test:db
    ```
 
 ---
 
-## 2. AI Service + Backend — Render Blueprint (or Railway)
+## Step 2: Python AI Resume Analyzer Microservice (Port 8000)
 
-### Option A: Render (`render.yaml`)
-1. Push this repository to GitHub (`.gitignore` excludes `.env`, `node_modules`, `venv`, and `uploads`).
-2. In Render Dashboard, click **New + -> Blueprint** and select your repository.
-3. Render reads [`render.yaml`](./render.yaml) and provisions:
-   - `resume-analyzer-ai` (`ai-resume-analyzer/Dockerfile`)
-   - `resume-analyzer-backend` (`backend/`, auto-wired with `AI_SERVICE_URL` pointing to `resume-analyzer-ai`)
-4. Set the prompted secrets in Render:
-   - `MONGODB_URI`: your MongoDB Atlas connection string
-   - `CORS_ORIGIN`: your Vercel frontend URL (e.g. `https://resume-analyzer.vercel.app`)
-   - `CORS_ORIGINS` (on AI service): your backend Render URL (e.g. `https://resume-analyzer-backend.onrender.com`)
+The AI service (`ai-resume-analyzer/main.py`) handles PDF/DOCX/TXT text extraction, ATS scoring, skill extraction, and job-skill matching. It accepts both local file paths and cross-host `fileContentBase64` payloads.
 
-### Option B: Railway (`backend/railway.json` & `ai-resume-analyzer/railway.json`)
-1. Create a Railway project with two services from the same GitHub repo:
-   - Service 1 Root Directory: `ai-resume-analyzer`
-   - Service 2 Root Directory: `backend`
-2. Set environment variables using [`ai-resume-analyzer/.env.production.example`](./ai-resume-analyzer/.env.production.example) and [`backend/.env.production.example`](./backend/.env.production.example).
+### Local Run (Port 8000)
+```bash
+cd ai-resume-analyzer
+# Activate your Python virtual environment
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+Verify health at `http://127.0.0.1:8000/health`.
 
----
-
-## 3. Frontend — Vercel (`frontend/vercel.json`)
-
-1. Import the repository in [Vercel](https://vercel.com/new) with **Root Directory** set to `frontend`.
-2. Vercel auto-detects Vite and applies [`frontend/vercel.json`](./frontend/vercel.json) (SPA routing rewrite + security headers).
-3. Add Environment Variable in Vercel Project Settings:
-   - `VITE_API_URL` = `https://<your-backend-domain>/api`
-4. Deploy and copy the production Vercel URL (e.g. `https://resume-analyzer.vercel.app`) back into the Backend `CORS_ORIGIN` env var.
+### Cloud Deployment (Render or Railway)
+- **Render**:
+  - Defined automatically in [`render.yaml`](./render.yaml) under `resume-analyzer-ai` (`runtime: docker`, `rootDir: ai-resume-analyzer`, `healthCheckPath: /health`).
+  - **Environment Variables**:
+    - `ENV=production`
+    - `HOST=0.0.0.0`
+    - `CORS_ORIGINS=https://<your-backend-domain>` (comma-separated if multiple)
+- **Railway**:
+  - Create a new service pointing to Root Directory `ai-resume-analyzer` (uses [`ai-resume-analyzer/railway.json`](./ai-resume-analyzer/railway.json) and [`ai-resume-analyzer/Dockerfile`](./ai-resume-analyzer/Dockerfile)).
+  - Set `ENV=production`, `HOST=0.0.0.0`, `CORS_ORIGINS=https://<your-backend-domain>`.
+- Copy the deployed AI service public URL (e.g. `https://resume-analyzer-ai.onrender.com`).
 
 ---
 
-## 4. Production Environment Variables Checklist
+## Step 3: Node.js Express Backend API
 
-### Frontend (`frontend/.env.production.example`)
-- `VITE_API_URL`: `https://<backend-domain>/api`
+The backend (`backend/index.js`) handles authentication, multi-company & job management, candidate applications, RBAC, and resume file uploads/downloads.
 
-### Backend (`backend/.env.production.example`)
-- `NODE_ENV`: `production`
-- `PORT`: provided automatically by host (fallback `5000`)
-- `MONGODB_URI`: `mongodb+srv://...`
-- `JWT_SECRET`: strong 64-char random secret
-- `JWT_EXPIRES_IN`: `7d`
-- `CORS_ORIGIN`: `https://<frontend-domain>` (comma-separated if multiple)
-- `AI_SERVICE_URL`: `https://<ai-service-domain>`
-- `AI_SERVICE_TIMEOUT_MS`: `20000`
-- `MAX_FILE_SIZE_BYTES`: `10485760`
+### File Upload & Ephemeral Cloud Storage Resilience
+- Resumes (`PDF`, `DOCX`, `DOC`, `TXT`, up to `10MB` via `MAX_FILE_SIZE_BYTES`) are stored under `backend/uploads/resumes/` with sanitized filenames and served only behind authenticated owner/recruiter endpoints (never publicly).
+- Because cloud free-tier containers (Render Free / Railway without persistent volumes) have ephemeral local disks, `backend` also stores `fileContentBase64` (excluded by default via Mongoose `select: false`) on the `Resume` record so resume downloads continue working even after container restarts.
+- Company logos (`PNG`, `JPG`, `WEBP`, `SVG`, up to `5MB`) are stored under `backend/uploads/logos/`. On Render/Railway, attach a persistent disk mounted at `/app/uploads` if you want uploaded company logo images to persist across redeploys.
 
-### AI Service (`ai-resume-analyzer/.env.production.example`)
-- `ENV`: `production`
-- `HOST`: `0.0.0.0`
-- `PORT`: provided automatically by host (fallback `8000`)
-- `CORS_ORIGINS`: `https://<backend-domain>`
+### Cloud Deployment (Render or Railway)
+- **Option A — Render Blueprint (`render.yaml`)**:
+  1. Push this repository to GitHub.
+  2. In Render Dashboard, click **New + → Blueprint** and select your repository.
+  3. Render reads [`render.yaml`](./render.yaml) and provisions both `resume-analyzer-ai` and `resume-analyzer-backend`.
+  4. Fill in the prompted secrets for `resume-analyzer-backend`:
+     - `MONGODB_URI`: your MongoDB Atlas connection string from Step 1
+     - `AI_SERVICE_URL`: the public URL of `resume-analyzer-ai` from Step 2 (e.g. `https://resume-analyzer-ai.onrender.com`)
+     - `CORS_ORIGIN`: your Vercel frontend URL from Step 4 (update once Vercel deploys)
+- **Option B — Railway (`backend/railway.json`)**:
+  1. Create a second service in your Railway project with Root Directory `backend` (uses [`backend/railway.json`](./backend/railway.json)).
+  2. Configure the production environment variables listed in [`backend/.env.production.example`](./backend/.env.production.example).
+
+Copy your deployed Backend URL (e.g. `https://resume-analyzer-backend.onrender.com`).
 
 ---
 
-## 5. Test All Live API URLs
+## Step 4: React Frontend SPA (Vercel)
 
-Run the end-to-end verification script against your deployed URLs:
+1. Import the repository in [Vercel](https://vercel.com/new) and set **Root Directory** to `frontend`.
+2. Vercel auto-detects Vite and applies [`frontend/vercel.json`](./frontend/vercel.json) (SPA rewrite to `/index.html` and security headers).
+3. Under **Settings → Environment Variables**, add:
+   - `VITE_API_URL` = `https://<your-backend-domain>/api` (e.g. `https://resume-analyzer-backend.onrender.com/api`)
+4. Deploy the project and copy your production Vercel URL (e.g. `https://resume-analyzer.vercel.app`).
+
+---
+
+## Step 5: Wire CORS & Environment Variables Across Services
+
+Once all 3 services have live URLs, verify these exact cross-service variables:
+
+### 1. Backend (`backend/.env.production.example`)
+- `NODE_ENV=production`
+- `PORT` (provided automatically by Render/Railway; `5000` locally)
+- `MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/resume_analyzer?retryWrites=true&w=majority`
+- `JWT_SECRET=<strong-64-char-random-secret>` (generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
+- `JWT_EXPIRES_IN=7d`
+- `CORS_ORIGIN=https://<your-frontend>.vercel.app` (comma-separated if you also include a custom domain)
+- `AI_SERVICE_URL=https://<your-ai-service-domain>`
+- `AI_SERVICE_TIMEOUT_MS=20000`
+- `MAX_FILE_SIZE_BYTES=10485760`
+
+### 2. Python AI Service (`ai-resume-analyzer/.env.production.example`)
+- `ENV=production`
+- `HOST=0.0.0.0`
+- `PORT` (provided automatically by Render/Railway; `8000` locally)
+- `CORS_ORIGINS=https://<your-backend-domain>`
+
+### 3. Frontend (`frontend/.env.production.example`)
+- `VITE_API_URL=https://<your-backend-domain>/api`
+
+> **Important:** After changing `VITE_API_URL` in Vercel, trigger a **Redeploy** so Vite embeds the updated API URL into the static bundle. After updating `CORS_ORIGIN` on Render/Railway, let the backend service restart.
+
+---
+
+## Step 6: Docker Compose (Optional Self-Hosted / Local Production Simulation)
+
+To run MongoDB, Python AI service (port `8000`), Backend (port `5000`), and Nginx Frontend (port `3000`) together via Docker:
+```bash
+docker compose up --build -d
+```
+
+---
+
+## Step 7: Test All Production API Connections
+
+Run the automated end-to-end API verification script [`scripts/test-api-urls.mjs`](./scripts/test-api-urls.mjs) against your live deployed URLs (or local preview URLs):
 
 ```bash
 node scripts/test-api-urls.mjs \
   --frontend https://<your-frontend>.vercel.app \
-  --backend https://<your-backend>.onrender.com \
-  --ai https://<your-ai-service>.onrender.com
+  --backend https://<your-backend-domain> \
+  --ai https://<your-ai-service-domain>
 ```
+
+This tests:
+- Frontend reachability & SPA routing (`/`, `/dashboard`)
+- AI Service health, parsing, skill extraction, resume analysis, skill matching, and job recommendation
+- Backend root & deep health check (`/api/health?deep=true`, verifying `aiService.alive === true`)
+- CORS preflight (`OPTIONS`) from your Frontend origin
+- Recruiter & Candidate registration, login, `/api/auth/me`, job posting, resume upload connected to live AI service (`aiService.status === 'connected'`), job matching, applying, shortlisting, and cleanup.

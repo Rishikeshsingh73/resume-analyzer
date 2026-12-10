@@ -87,7 +87,7 @@ export const ApplicationStatusTracker = ({ applicationId, onClose }) => {
             </div>
           </div>
 
-          <h4 className="tracker-heading">Application Progression (Applied • Shortlisted • Rejected / Selected)</h4>
+          <h4 className="tracker-heading">Application Status Progression (Pending • Shortlisted / Rejected)</h4>
           <div className="stepper-container">
             {details.stages.map((stage, idx) => {
               const isCurrent =

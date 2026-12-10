@@ -234,9 +234,9 @@ Experience: 3 years building cloud-native full stack applications.
         applyRes.body?.status === 'success' &&
         createdApp &&
         createdApp.jobId.toString() === targetJobId.toString() &&
-        createdApp.status === 'applied' &&
+        createdApp.status === 'pending' &&
         typeof createdApp.matchScore === 'number',
-      'Candidate Clicks Apply -> Application Record Created with "applied" status',
+      'Candidate Clicks Apply -> Application Record Created with "pending" status',
       JSON.stringify(applyRes.body)
     );
 
@@ -282,13 +282,13 @@ Experience: 3 years building cloud-native full stack applications.
     assert(
       candAppsRes.status === 200 &&
         candidateApp &&
-        candidateApp.status === 'applied' &&
-        candidateApp.statusLabel === 'Applied',
-      'Candidate Applications List Displays Status: "Applied"',
+        candidateApp.status === 'pending' &&
+        candidateApp.statusLabel === 'Pending',
+      'Candidate Applications List Displays Status: "Pending"',
       JSON.stringify(candAppsRes.body)
     );
 
-    // 9. Candidate Views Application Status Tracker -> Displays 4 Lifecycle Stages
+    // 9. Candidate Views Application Status Tracker -> Displays Lifecycle Stages
     const candStatusRes = await requestJson(
       'GET',
       `/api/candidate/applications/${applicationId}/status`,
@@ -300,13 +300,12 @@ Experience: 3 years building cloud-native full stack applications.
     const stageKeys = stages.map((s) => s.key);
     assert(
       candStatusRes.status === 200 &&
-        candStatusRes.body?.application?.currentStatus === 'applied' &&
-        stages.length === 4 &&
-        stageKeys.includes('applied') &&
+        candStatusRes.body?.application?.currentStatus === 'pending' &&
+        stages.length === 3 &&
+        stageKeys.includes('pending') &&
         stageKeys.includes('shortlisted') &&
-        stageKeys.includes('rejected') &&
-        stageKeys.includes('selected'),
-      'Application Status Tracker Displays 4 Stages: Applied, Shortlisted, Rejected, Selected',
+        stageKeys.includes('rejected'),
+      'Application Status Tracker Displays Stages: Pending, Shortlisted, Rejected',
       JSON.stringify(candStatusRes.body)
     );
 

@@ -23,9 +23,13 @@ venv/
 frontend/dist/
 frontend/dist-ssr/
 
-# Runtime uploads
+# Runtime uploads & local fallback DB
 backend/uploads/resumes/*
 !backend/uploads/resumes/.gitkeep
+backend/uploads/logos/*
+!backend/uploads/logos/.gitkeep
+backend/data/database.json
+backend/data/*.tmp
 
 # Logs & OS files
 *.log

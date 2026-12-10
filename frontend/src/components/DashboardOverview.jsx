@@ -54,7 +54,7 @@ export const DashboardOverview = ({ setActiveTab }) => {
     try {
       await candidateAPI.applyForJob(jobId);
       setAppliedJobIds((prev) => new Set([...prev, jobId.toString()]));
-      setApplyFeedback({ type: 'success', text: `Applied for ${jobTitle} successfully!` });
+      setApplyFeedback({ type: 'success', text: 'Application Submitted Successfully' });
       candidateAPI.getDashboard().then((updated) => setData(updated)).catch(() => {});
     } catch (err) {
       setApplyFeedback({ type: 'error', text: err.message });
@@ -111,7 +111,7 @@ export const DashboardOverview = ({ setActiveTab }) => {
               onClick={() => setActiveTab('jobs')}
             >
               <BriefcaseIcon size={16} />
-              <span>View Recommended Jobs</span>
+              <span>Browse Available Jobs</span>
             </button>
           </div>
         </div>
@@ -232,7 +232,7 @@ export const DashboardOverview = ({ setActiveTab }) => {
                           onClick={() => handleQuickApply(targetJobId, job.jobTitle)}
                         >
                           {isApplying && <ButtonSpinner />}
-                          <span>{isApplying ? 'Applying...' : 'Apply'}</span>
+                          <span>{isApplying ? 'Applying...' : 'Apply Now'}</span>
                         </button>
                       )}
                     </div>

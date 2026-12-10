@@ -58,9 +58,7 @@ function CandidatePortal() {
 
       {activeTab === 'jobs' && (
         <RecommendedJobsSection
-          onApplicationSuccess={() => {
-            setActiveTab('applications');
-          }}
+          onNavigateToApplications={() => setActiveTab('applications')}
           onNavigateToUpload={() => setActiveTab('upload')}
         />
       )}
@@ -77,11 +75,20 @@ function CandidatePortal() {
 function RecruiterPortal() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState('overview');
-  const [companyName, setCompanyName] = useState(user?.companyName || 'TechCorp Solutions');
+  const [companyName, setCompanyName] = useState(user?.companyName || 'Company Profile');
   const [selectedJobForApplicants, setSelectedJobForApplicants] = useState(null);
+  const [selectedCompanyForApplicants, setSelectedCompanyForApplicants] = useState(null);
 
   const handleSelectJobApplicants = (jobId) => {
+    setSelectedCompanyForApplicants(null);
     setSelectedJobForApplicants(jobId);
+    setActiveTab('applicants');
+  };
+
+  const handleSelectCompanyApplicants = (companyIdOrObj) => {
+    const cid = typeof companyIdOrObj === 'string' ? companyIdOrObj : companyIdOrObj?.id || null;
+    setSelectedJobForApplicants(null);
+    setSelectedCompanyForApplicants(cid);
     setActiveTab('applicants');
   };
 
@@ -91,6 +98,7 @@ function RecruiterPortal() {
       setActiveTab={(tab) => {
         if (tab !== 'applicants') {
           setSelectedJobForApplicants(null);
+          setSelectedCompanyForApplicants(null);
         }
         setActiveTab(tab);
       }}
@@ -100,6 +108,7 @@ function RecruiterPortal() {
         <RecruiterDashboardOverview
           setActiveTab={setActiveTab}
           onSelectJobApplicants={handleSelectJobApplicants}
+          onSelectCompanyApplicants={handleSelectCompanyApplicants}
         />
       )}
 
@@ -110,6 +119,8 @@ function RecruiterPortal() {
               setCompanyName(p.companyName);
             }
           }}
+          onViewCompanyApplicants={handleSelectCompanyApplicants}
+          onNavigateToJobs={() => setActiveTab('jobs')}
         />
       )}
 
@@ -122,6 +133,7 @@ function RecruiterPortal() {
       {activeTab === 'applicants' && (
         <ApplicantsSection
           selectedJobId={selectedJobForApplicants}
+          selectedCompanyId={selectedCompanyForApplicants}
         />
       )}
     </RecruiterNavbar>

@@ -442,7 +442,7 @@ async function runStep18Tests() {
     assert(
       applyOk.status === 201 &&
         Boolean(appId) &&
-        applyOk.body.application.status === 'applied' &&
+        applyOk.body.application.status === 'pending' &&
         typeof applyOk.body.application.matchScore === 'number',
       'Application Submission: Candidate applies with active resume -> 201 + matchScore',
       JSON.stringify(applyOk.body)

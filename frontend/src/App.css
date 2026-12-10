@@ -1607,6 +1607,7 @@
   white-space: nowrap;
 }
 
+.status-pending,
 .status-applied {
   background: var(--info-bg);
   color: var(--info);
@@ -2492,4 +2493,130 @@
   max-height: 125px;
   overflow-y: auto;
   padding: 4px 0;
+}
+
+/* ---------- 14. Company Logo, Job Brand & Received Applications ---------- */
+.company-logo-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.company-logo-preview-box {
+  width: 60px;
+  height: 60px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #4f46e5, #0891b2);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+}
+
+.company-logo-preview-box.large {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  font-size: 1.7rem;
+}
+
+.company-logo-preview-box.small {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  font-size: 1rem;
+}
+
+.company-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.company-logo-monogram {
+  font-weight: 800;
+  font-size: 1.25em;
+  line-height: 1;
+}
+
+.job-company-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.btn-shortlist {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.btn-shortlist:hover:not(:disabled) {
+  background: var(--success);
+  color: #ffffff;
+}
+
+.btn-shortlist-active {
+  background: var(--success);
+  color: #ffffff;
+  border: 1px solid var(--success);
+}
+
+.btn-reject {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.btn-reject:hover:not(:disabled) {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.received-application-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.received-app-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.received-app-details-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+@media (max-width: 768px) {
+  .received-app-details-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.received-app-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }

@@ -9,8 +9,8 @@ RUN npm ci --omit=dev
 # Copy backend source
 COPY . .
 
-# Ensure upload directory exists
-RUN mkdir -p uploads/resumes
+# Ensure upload and data directories exist
+RUN mkdir -p uploads/resumes uploads/logos data
 
 ENV NODE_ENV=production
 ENV PORT=5000

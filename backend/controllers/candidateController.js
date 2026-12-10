@@ -2,156 +2,32 @@ const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const Company = require('../models/Company');
 const Resume = require('../models/Resume');
 const ResumeAnalysis = require('../models/ResumeAnalysis');
 const Job = require('../models/Job');
 const Application = require('../models/Application');
-const { parseResume } = require('../utils/resumeParser');
+const localStore = require('../utils/localStore');
+const { UPLOAD_DIR } = require('../middleware/uploadMiddleware');
 const {
-  calculateAtsScore,
   matchResumeWithJob,
   recommendJobsForCandidate
 } = require('../utils/atsAnalyzer');
 const aiService = require('../services/aiService');
 
-// In-memory fallback stores when MongoDB is disconnected or in offline dev
-const memoryResumes = new Map();
-const memoryAnalyses = new Map();
-const memoryApplications = new Map();
-const memoryProfiles = new Map();
-
-// Default seed jobs for fallback
-const DEFAULT_JOBS = [
-  {
-    _id: '65f000000000000000000001',
-    id: '65f000000000000000000001',
-    title: 'Full Stack Web Developer',
-    company: 'TechCorp Solutions',
-    location: 'Bengaluru, India (Hybrid)',
-    jobType: 'full-time',
-    experienceLevel: 'mid',
-    description:
-      'We are looking for a skilled Full Stack Developer to build modern web applications using React, Node.js, and SQL/NoSQL databases.',
-    requirements:
-      'Proficiency in React, Node.js, Express, REST APIs, and modern database management.',
-    salaryMin: 600000,
-    salaryMax: 1200000,
-    status: 'active',
-    skills: [
-      { name: 'React.js', isRequired: true },
-      { name: 'Node.js', isRequired: true },
-      { name: 'Express.js', isRequired: true },
-      { name: 'MySQL', isRequired: true },
-      { name: 'Docker', isRequired: false }
-    ],
-    createdAt: new Date(Date.now() - 5 * 86400000).toISOString()
-  },
-  {
-    _id: '65f000000000000000000002',
-    id: '65f000000000000000000002',
-    title: 'AI / ML Engineer',
-    company: 'TechCorp Solutions',
-    location: 'Remote',
-    jobType: 'full-time',
-    experienceLevel: 'entry',
-    description:
-      'Join our AI team to build intelligent document processing and natural language processing pipelines using Python, FastAPI, and ML models.',
-    requirements:
-      'Hands-on experience with Python, FastAPI, NLP text extraction, and Machine Learning concepts.',
-    salaryMin: 700000,
-    salaryMax: 1400000,
-    status: 'active',
-    skills: [
-      { name: 'Python', isRequired: true },
-      { name: 'FastAPI', isRequired: true },
-      { name: 'Machine Learning', isRequired: true },
-      { name: 'NLP', isRequired: true },
-      { name: 'Docker', isRequired: false }
-    ],
-    createdAt: new Date(Date.now() - 2 * 86400000).toISOString()
-  },
-  {
-    _id: '65f000000000000000000003',
-    id: '65f000000000000000000003',
-    title: 'Frontend React Engineer',
-    company: 'InnoTech Labs',
-    location: 'Hyderabad, India (On-site)',
-    jobType: 'full-time',
-    experienceLevel: 'mid',
-    description:
-      'Seeking a creative Frontend Engineer specialized in React, TypeScript, and responsive modern web UIs.',
-    requirements: 'Strong experience with React, TypeScript, Tailwind CSS, and state management.',
-    salaryMin: 800000,
-    salaryMax: 1300000,
-    status: 'active',
-    skills: [
-      { name: 'React.js', isRequired: true },
-      { name: 'TypeScript', isRequired: true },
-      { name: 'JavaScript', isRequired: true },
-      { name: 'Tailwind CSS', isRequired: true },
-      { name: 'Git', isRequired: false }
-    ],
-    createdAt: new Date(Date.now() - 1 * 86400000).toISOString()
-  },
-  {
-    _id: '65f000000000000000000004',
-    id: '65f000000000000000000004',
-    title: 'Senior Backend & Cloud Engineer',
-    company: 'CloudScale Systems',
-    location: 'Bengaluru, India (Hybrid)',
-    jobType: 'full-time',
-    experienceLevel: 'senior',
-    description:
-      'Architect resilient backend services and APIs using Node.js, TypeScript, PostgreSQL, Docker, and AWS cloud infrastructure.',
-    requirements:
-      'Strong hands-on experience with Node.js, Express.js, TypeScript, PostgreSQL, Docker, and AWS.',
-    salaryMin: 1400000,
-    salaryMax: 2400000,
-    status: 'active',
-    skills: [
-      { name: 'Node.js', isRequired: true },
-      { name: 'Express.js', isRequired: true },
-      { name: 'TypeScript', isRequired: true },
-      { name: 'PostgreSQL', isRequired: true },
-      { name: 'Docker', isRequired: true },
-      { name: 'AWS', isRequired: true },
-      { name: 'RESTful APIs', isRequired: false }
-    ],
-    createdAt: new Date(Date.now() - 3 * 86400000).toISOString()
-  },
-  {
-    _id: '65f000000000000000000005',
-    id: '65f000000000000000000005',
-    title: 'DevOps & Platform Engineer',
-    company: 'InfraPulse Technologies',
-    location: 'Remote',
-    jobType: 'remote',
-    experienceLevel: 'mid',
-    description:
-      'Automate cloud infrastructure, container orchestration, and CI/CD delivery pipelines across multi-region environments.',
-    requirements:
-      'Production experience with Docker, Kubernetes, AWS, Terraform, Linux, and CI/CD pipelines.',
-    salaryMin: 1200000,
-    salaryMax: 2000000,
-    status: 'active',
-    skills: [
-      { name: 'Docker', isRequired: true },
-      { name: 'Kubernetes', isRequired: true },
-      { name: 'AWS', isRequired: true },
-      { name: 'Terraform', isRequired: true },
-      { name: 'Linux', isRequired: true },
-      { name: 'CI/CD', isRequired: true },
-      { name: 'Python', isRequired: false }
-    ],
-    createdAt: new Date(Date.now() - 4 * 86400000).toISOString()
-  }
-];
-
 const isMongoConnected = () => mongoose.connection.readyState === 1;
 
-/**
- * Helper to compute profile completion percentage
- */
+const formatStatusLabel = (st) => {
+  if (!st) return 'Pending';
+  const s = String(st).toLowerCase();
+  if (s === 'pending') return 'Pending';
+  if (s === 'shortlisted') return 'Shortlisted';
+  if (s === 'rejected') return 'Rejected';
+  if (s === 'hired' || s === 'selected') return 'Selected';
+  if (s === 'applied') return 'Applied';
+  return s.charAt(0).toUpperCase() + s.slice(1).replace('_', ' ');
+};
+
 const calculateProfileCompletion = (user) => {
   let points = 0;
   if (user.name) points += 20;
@@ -161,6 +37,55 @@ const calculateProfileCompletion = (user) => {
   if (user.skills && user.skills.length > 0) points += 15;
   if (user.companyName || user.headline) points += 15;
   return `${Math.min(100, points)}%`;
+};
+
+const normalizeMimeType = (mimeType, originalName = '') => {
+  const ext = path.extname(originalName).toLowerCase();
+  if (ext === '.pdf') return 'application/pdf';
+  if (ext === '.docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (ext === '.doc') return 'application/msword';
+  if (ext === '.txt') return 'text/plain';
+  if (mimeType && mimeType.includes('pdf')) return 'application/pdf';
+  if (mimeType && (mimeType.includes('word') || mimeType.includes('officedocument'))) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  return mimeType || 'application/pdf';
+};
+
+/**
+ * Resolve company metadata map for a list of jobs
+ */
+const loadCompaniesForJobs = async (jobs) => {
+  const companyMapById = new Map();
+  const companyMapByRecruiter = new Map();
+
+  if (isMongoConnected()) {
+    const companyIds = jobs
+      .map((j) => j.companyId?._id || j.companyId)
+      .filter((id) => id && mongoose.Types.ObjectId.isValid(id));
+    const recruiterIds = jobs
+      .map((j) => j.recruiterId?._id || j.recruiterId)
+      .filter((id) => id && mongoose.Types.ObjectId.isValid(id));
+
+    const companies = await Company.find({
+      $or: [
+        ...(companyIds.length ? [{ _id: { $in: companyIds } }] : []),
+        ...(recruiterIds.length ? [{ recruiterId: { $in: recruiterIds } }] : [])
+      ]
+    });
+    companies.forEach((c) => {
+      companyMapById.set(c._id.toString(), c);
+      if (c.recruiterId) companyMapByRecruiter.set(c.recruiterId.toString(), c);
+    });
+  } else {
+    const companies = localStore.findAll('companies');
+    companies.forEach((c) => {
+      companyMapById.set(localStore.getId(c), c);
+      if (c.recruiterId) companyMapByRecruiter.set(String(c.recruiterId), c);
+    });
+  }
+
+  return { companyMapById, companyMapByRecruiter };
 };
 
 /**
@@ -174,7 +99,10 @@ const getDashboardOverview = async (req, res) => {
     let resume = null;
     let analysis = null;
     let applicationsCount = 0;
+    let pendingCount = 0;
     let shortlistedCount = 0;
+    let selectedCount = 0;
+    let rejectedCount = 0;
     let jobs = [];
 
     if (isMongoConnected()) {
@@ -187,42 +115,53 @@ const getDashboardOverview = async (req, res) => {
       }
 
       applicationsCount = await Application.countDocuments({ candidateId: userId });
+      pendingCount = await Application.countDocuments({
+        candidateId: userId,
+        status: { $in: ['pending', 'applied', 'under_review'] }
+      });
       shortlistedCount = await Application.countDocuments({
         candidateId: userId,
         status: 'shortlisted'
       });
-      const selectedCount = await Application.countDocuments({
+      selectedCount = await Application.countDocuments({
         candidateId: userId,
         status: { $in: ['selected', 'hired'] }
       });
-      const rejectedCount = await Application.countDocuments({
+      rejectedCount = await Application.countDocuments({
         candidateId: userId,
         status: 'rejected'
       });
 
-      jobs = await Job.find({ status: 'active' });
-      if (jobs.length === 0) {
-        jobs = DEFAULT_JOBS;
-      }
+      jobs = await Job.find({ status: 'active' }).sort({ createdAt: -1 });
     } else {
-      user = memoryProfiles.get(userId) || req.user;
-      resume = memoryResumes.get(userId) || null;
+      user = localStore.findOne('users', (u) => localStore.getId(u) === userId) || req.user;
+      const userResumes = localStore
+        .findAll('resumes', (r) => String(r.userId) === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      resume = userResumes[0] || null;
+
       if (resume) {
-        analysis = memoryAnalyses.get(resume._id || resume.id) || null;
+        const resumeId = localStore.getId(resume);
+        const analyses = localStore
+          .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        analysis = analyses[0] || null;
       }
-      const userApps = Array.from(memoryApplications.values()).filter(
-        (app) => app.candidateId === userId
-      );
+
+      const userApps = localStore.findAll('applications', (app) => String(app.candidateId) === userId);
       applicationsCount = userApps.length;
+      pendingCount = userApps.filter((app) => ['pending', 'applied', 'under_review'].includes(app.status)).length;
       shortlistedCount = userApps.filter((app) => app.status === 'shortlisted').length;
-      var selectedCount = userApps.filter(
-        (app) => app.status === 'selected' || app.status === 'hired'
-      ).length;
-      var rejectedCount = userApps.filter((app) => app.status === 'rejected').length;
-      jobs = DEFAULT_JOBS;
+      selectedCount = userApps.filter((app) => app.status === 'selected' || app.status === 'hired').length;
+      rejectedCount = userApps.filter((app) => app.status === 'rejected').length;
+
+      jobs = localStore
+        .findAll('jobs', (j) => (j.status || 'active') === 'active')
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     }
 
-    // Rank jobs for candidate using extracted resume skills (or profile skills)
+    const { companyMapById, companyMapByRecruiter } = await loadCompaniesForJobs(jobs);
+
     const resumeSkills = Array.isArray(resume?.parsedData?.skills) ? resume.parsedData.skills : [];
     const profileSkills = Array.isArray(user?.skills) ? user.skills : [];
     const candidateSkills = resumeSkills.length > 0 ? resumeSkills : profileSkills;
@@ -232,8 +171,18 @@ const getDashboardOverview = async (req, res) => {
       atsScore: analysis?.atsScore ?? null,
       resumeText: resume?.extractedText || '',
       experience: resume?.parsedData?.experience ?? null,
-      minMatchedSkills: candidateSkills.length > 0 ? 1 : 0,
+      minMatchedSkills: 0,
       limit: 3
+    }).map((rec) => {
+      const j = rec.job || {};
+      const cid = j.companyId ? String(j.companyId._id || j.companyId) : '';
+      const rid = j.recruiterId ? String(j.recruiterId._id || j.recruiterId) : '';
+      const comp = (cid && companyMapById.get(cid)) || (rid && companyMapByRecruiter.get(rid)) || null;
+      return {
+        ...rec,
+        company: comp?.name || rec.company || j.company,
+        companyLogo: comp?.logo || null
+      };
     });
 
     return res.status(200).json({
@@ -244,13 +193,14 @@ const getDashboardOverview = async (req, res) => {
         email: user.email,
         phone: user.phone || null,
         bio: user.bio || null,
-        headline: user.headline || 'Full Stack & AI Enthusiast',
+        headline: user.headline || 'Candidate Profile',
         role: user.role
       },
       metrics: {
         profileCompletion: calculateProfileCompletion(user),
         uploadedResumes: resume ? 1 : 0,
         appliedJobs: applicationsCount,
+        pendingCount,
         shortlistedCount,
         selectedCount,
         rejectedCount,
@@ -262,7 +212,9 @@ const getDashboardOverview = async (req, res) => {
             fileName: resume.fileName,
             fileType: resume.fileType,
             uploadedAt: resume.createdAt,
-            skillsExtracted: resume.parsedData?.skills || []
+            skillsExtracted: resume.parsedData?.skills || [],
+            educationExtracted: resume.parsedData?.education || [],
+            experienceExtracted: resume.parsedData?.experience || []
           }
         : null,
       topJobRecommendations: matchedJobs.slice(0, 3)
@@ -289,7 +241,7 @@ const getProfile = async (req, res) => {
     if (isMongoConnected()) {
       profile = await User.findById(userId).select('-password');
     } else {
-      profile = memoryProfiles.get(userId) || req.user;
+      profile = localStore.findOne('users', (u) => localStore.getId(u) === userId) || req.user;
     }
 
     return res.status(200).json({
@@ -300,8 +252,8 @@ const getProfile = async (req, res) => {
         email: profile.email,
         phone: profile.phone || '',
         bio: profile.bio || '',
-        headline: profile.headline || 'Software Engineer',
-        skills: profile.skills || ['JavaScript', 'React.js', 'Node.js'],
+        headline: profile.headline || '',
+        skills: profile.skills || [],
         completion: calculateProfileCompletion(profile)
       }
     });
@@ -338,16 +290,30 @@ const updateProfile = async (req, res) => {
         { new: true }
       ).select('-password');
     } else {
-      const existing = memoryProfiles.get(userId) || req.user;
-      updated = {
-        ...existing,
-        name: name ? name.trim() : existing.name,
-        phone: phone !== undefined ? String(phone).trim() : existing.phone,
-        bio: bio !== undefined ? String(bio).trim() : existing.bio,
-        headline: headline !== undefined ? String(headline).trim() : existing.headline,
-        skills: skills ? (Array.isArray(skills) ? skills : [skills]) : existing.skills
-      };
-      memoryProfiles.set(userId, updated);
+      updated = localStore.updateOne(
+        'users',
+        (u) => localStore.getId(u) === userId,
+        (existing) => ({
+          name: name ? name.trim() : existing.name,
+          phone: phone !== undefined ? String(phone).trim() : existing.phone,
+          bio: bio !== undefined ? String(bio).trim() : existing.bio,
+          headline: headline !== undefined ? String(headline).trim() : existing.headline,
+          skills: skills ? (Array.isArray(skills) ? skills : [skills]) : existing.skills
+        })
+      );
+      if (!updated) {
+        updated = localStore.insertOne('users', {
+          _id: userId,
+          id: userId,
+          name: name ? name.trim() : req.user.name,
+          email: req.user.email,
+          role: req.user.role,
+          phone: phone !== undefined ? String(phone).trim() : req.user.phone,
+          bio: bio !== undefined ? String(bio).trim() : req.user.bio,
+          headline: headline !== undefined ? String(headline).trim() : req.user.headline,
+          skills: skills ? (Array.isArray(skills) ? skills : [skills]) : []
+        });
+      }
     }
 
     return res.status(200).json({
@@ -360,7 +326,7 @@ const updateProfile = async (req, res) => {
         phone: updated.phone,
         bio: updated.bio,
         headline: updated.headline,
-        skills: updated.skills,
+        skills: updated.skills || [],
         completion: calculateProfileCompletion(updated)
       }
     });
@@ -374,23 +340,7 @@ const updateProfile = async (req, res) => {
 };
 
 /**
- * Helper to normalize file mimetype to Resume model schema enum
- */
-const normalizeMimeType = (mimeType, originalName = '') => {
-  const ext = path.extname(originalName).toLowerCase();
-  if (ext === '.pdf') return 'application/pdf';
-  if (ext === '.docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  if (ext === '.doc') return 'application/msword';
-  if (ext === '.txt') return 'text/plain';
-  if (mimeType && mimeType.includes('pdf')) return 'application/pdf';
-  if (mimeType && (mimeType.includes('word') || mimeType.includes('officedocument'))) {
-    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  }
-  return mimeType || 'application/pdf';
-};
-
-/**
- * @desc Upload resume, store safely, send file path to AI service, and calculate ATS score
+ * @desc Upload resume, store safely, send file path to AI service, and extract skills/education/experience
  * @route POST /api/candidate/resume/upload
  */
 const uploadResume = async (req, res) => {
@@ -408,14 +358,13 @@ const uploadResume = async (req, res) => {
     const storedFilePath = path.resolve(file.path);
     const normalizedFileType = normalizeMimeType(file.mimetype, file.originalname);
 
-    // Optional target job context if passed during upload
     const targetJobId = req.body?.jobId || null;
     let targetJob = null;
     if (targetJobId) {
       if (isMongoConnected() && mongoose.Types.ObjectId.isValid(targetJobId)) {
         targetJob = await Job.findById(targetJobId);
       } else {
-        targetJob = DEFAULT_JOBS.find((j) => (j._id || j.id).toString() === targetJobId.toString()) || null;
+        targetJob = localStore.findOne('jobs', (j) => localStore.getId(j) === String(targetJobId));
       }
     }
 
@@ -428,7 +377,6 @@ const uploadResume = async (req, res) => {
       }
     }
 
-    // Send safely stored file path to AI service for parsing & ATS evaluation
     const aiResult = await aiService.sendResumeToAiService(storedFilePath, {
       fileName: file.originalname,
       fileType: normalizedFileType,
@@ -452,13 +400,23 @@ const uploadResume = async (req, res) => {
       throw emptyErr;
     }
 
-    const parsedData = aiResult.parsedData || { skills: aiResult.matchedSkills || [] };
+    const rawParsed = aiResult.parsedData || {};
+    const parsedData = {
+      skills: Array.isArray(rawParsed.skills) ? rawParsed.skills : (aiResult.matchedSkills || []),
+      education: Array.isArray(rawParsed.education) ? rawParsed.education : [],
+      experience: Array.isArray(rawParsed.experience) ? rawParsed.experience : [],
+      contactInfo: rawParsed.contactInfo || {}
+    };
 
     let savedResume = null;
     let savedAnalysis = null;
     const effectiveMatchScore = aiResult.matchScore !== null && aiResult.matchScore !== undefined
       ? aiResult.matchScore
       : aiResult.atsScore;
+    const fileContentBase64 =
+      file.size <= 10 * 1024 * 1024 && fs.existsSync(storedFilePath)
+        ? fs.readFileSync(storedFilePath).toString('base64')
+        : null;
 
     if (isMongoConnected()) {
       savedResume = await Resume.create({
@@ -467,6 +425,7 @@ const uploadResume = async (req, res) => {
         filePath: file.path,
         fileType: normalizedFileType,
         fileSize: file.size,
+        fileContentBase64,
         extractedText,
         parsedData
       });
@@ -479,11 +438,8 @@ const uploadResume = async (req, res) => {
         skillMatchPercentage: aiResult.skillMatchPercentage ?? null,
         atsScore: aiResult.atsScore,
         matchedSkills: aiResult.matchedSkills || parsedData.skills || [],
-        missingSkills: aiResult.missingSkills || ['Cloud Infrastructure (AWS/GCP)', 'CI/CD Pipelines'],
-        recommendations: aiResult.recommendations || [
-          'Quantify accomplishments with measurable metrics (e.g., % improvement, users served).',
-          'Include cloud deployments and containerization experience.'
-        ],
+        missingSkills: aiResult.missingSkills || [],
+        recommendations: aiResult.recommendations || [],
         matchBreakdown: aiResult.matchBreakdown || null,
         rawAiResponse: aiResult.rawAiResponse
       });
@@ -491,7 +447,7 @@ const uploadResume = async (req, res) => {
       const generatedResumeId = new mongoose.Types.ObjectId().toString();
       const generatedAnalysisId = new mongoose.Types.ObjectId().toString();
 
-      savedResume = {
+      savedResume = localStore.insertOne('resumes', {
         _id: generatedResumeId,
         id: generatedResumeId,
         userId,
@@ -499,13 +455,12 @@ const uploadResume = async (req, res) => {
         filePath: file.path,
         fileType: normalizedFileType,
         fileSize: file.size,
+        fileContentBase64,
         extractedText,
-        parsedData,
-        createdAt: new Date().toISOString()
-      };
-      memoryResumes.set(userId, savedResume);
+        parsedData
+      });
 
-      savedAnalysis = {
+      savedAnalysis = localStore.insertOne('analyses', {
         _id: generatedAnalysisId,
         id: generatedAnalysisId,
         resumeId: generatedResumeId,
@@ -515,29 +470,31 @@ const uploadResume = async (req, res) => {
         skillMatchPercentage: aiResult.skillMatchPercentage ?? null,
         atsScore: aiResult.atsScore,
         matchedSkills: aiResult.matchedSkills || parsedData.skills || [],
-        missingSkills: aiResult.missingSkills || ['Cloud Infrastructure (AWS/GCP)', 'CI/CD Pipelines'],
-        recommendations: aiResult.recommendations || [
-          'Quantify accomplishments with measurable metrics (e.g., % improvement, users served).',
-          'Include cloud deployments and containerization experience.'
-        ],
+        missingSkills: aiResult.missingSkills || [],
+        recommendations: aiResult.recommendations || [],
         matchBreakdown: aiResult.matchBreakdown || null,
-        rawAiResponse: aiResult.rawAiResponse,
-        createdAt: new Date().toISOString()
-      };
-      memoryAnalyses.set(generatedResumeId, savedAnalysis);
+        rawAiResponse: aiResult.rawAiResponse
+      });
     }
+
+    const resumeId = (savedResume._id || savedResume.id).toString();
 
     return res.status(201).json({
       status: 'success',
       message: 'Resume uploaded safely and processed by AI service',
       resume: {
-        id: savedResume._id || savedResume.id,
+        id: resumeId,
         fileName: savedResume.fileName,
         filePath: savedResume.filePath,
         fileSize: savedResume.fileSize,
         fileType: savedResume.fileType,
+        uploadedAt: savedResume.createdAt,
+        skills: parsedData.skills,
         extractedSkills: parsedData.skills,
+        education: parsedData.education,
+        experience: parsedData.experience,
         contactInfo: parsedData.contactInfo,
+        downloadUrl: `/api/candidate/resume/${resumeId}/download`,
         textSnippet: (extractedText.substring(0, 300) || '') + (extractedText.length > 300 ? '...' : '')
       },
       analysis: {
@@ -594,7 +551,10 @@ const getLatestResume = async (req, res) => {
     if (isMongoConnected()) {
       resume = await Resume.findOne({ userId }).sort({ createdAt: -1 });
     } else {
-      resume = memoryResumes.get(userId) || null;
+      const userResumes = localStore
+        .findAll('resumes', (r) => String(r.userId) === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      resume = userResumes[0] || null;
     }
 
     if (!resume) {
@@ -604,16 +564,21 @@ const getLatestResume = async (req, res) => {
       });
     }
 
+    const resumeId = (resume._id || resume.id).toString();
+
     return res.status(200).json({
       status: 'success',
       resume: {
-        id: resume._id || resume.id,
+        id: resumeId,
         fileName: resume.fileName,
         fileType: resume.fileType,
         fileSize: resume.fileSize,
         uploadedAt: resume.createdAt,
         skills: resume.parsedData?.skills || [],
+        education: resume.parsedData?.education || [],
+        experience: resume.parsedData?.experience || [],
         contactInfo: resume.parsedData?.contactInfo || {},
+        downloadUrl: `/api/candidate/resume/${resumeId}/download`,
         extractedText: resume.extractedText
       }
     });
@@ -621,6 +586,79 @@ const getLatestResume = async (req, res) => {
     return res.status(500).json({
       status: 'error',
       message: 'Failed to fetch resume',
+      error: error.message
+    });
+  }
+};
+
+/**
+ * @desc Securely download candidate's own uploaded resume
+ * @route GET /api/candidate/resume/:id/download
+ * @route GET /api/candidate/resume/download
+ */
+const downloadMyResume = async (req, res) => {
+  try {
+    const userId = req.user._id ? req.user._id.toString() : req.user.id;
+    const { id } = req.params;
+
+    let resume = null;
+    if (isMongoConnected()) {
+      if (id) {
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+          return res.status(404).json({ status: 'fail', message: 'Resume not found' });
+        }
+        resume = await Resume.findById(id);
+      } else {
+        resume = await Resume.findOne({ userId }).sort({ createdAt: -1 });
+      }
+    } else {
+      if (id) {
+        resume = localStore.findOne('resumes', (r) => localStore.getId(r) === String(id));
+      } else {
+        const userResumes = localStore
+          .findAll('resumes', (r) => String(r.userId) === userId)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        resume = userResumes[0] || null;
+      }
+    }
+
+    if (!resume) {
+      return res.status(404).json({ status: 'fail', message: 'Resume not found' });
+    }
+
+    const ownerId = resume.userId?._id ? resume.userId._id.toString() : String(resume.userId);
+    if (req.user.role !== 'admin' && ownerId !== userId) {
+      return res.status(403).json({
+        status: 'fail',
+        message: 'Forbidden: You are not authorized to access this resume'
+      });
+    }
+
+    const resolvedPath = resume.filePath ? path.resolve(resume.filePath) : '';
+    const hasDiskFile = Boolean(resolvedPath && resolvedPath.startsWith(UPLOAD_DIR) && fs.existsSync(resolvedPath));
+
+    res.setHeader('Content-Type', resume.fileType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(resume.fileName || 'resume.pdf')}"`);
+
+    if (hasDiskFile) {
+      return res.sendFile(resolvedPath);
+    }
+
+    let fallbackBase64 = resume.fileContentBase64 || null;
+    if (!fallbackBase64 && isMongoConnected() && resume._id) {
+      const fullDoc = await Resume.findById(resume._id).select('+fileContentBase64');
+      fallbackBase64 = fullDoc?.fileContentBase64 || null;
+    }
+
+    if (fallbackBase64) {
+      return res.send(Buffer.from(fallbackBase64, 'base64'));
+    }
+
+    return res.status(404).json({ status: 'fail', message: 'Resume file not found on server' });
+  } catch (error) {
+    return res.status(500).json({
+      status: 'error',
+      message: 'Failed to download resume',
       error: error.message
     });
   }
@@ -642,9 +680,16 @@ const getResumeAnalysis = async (req, res) => {
         analysis = await ResumeAnalysis.findOne({ resumeId: resume._id }).sort({ createdAt: -1 });
       }
     } else {
-      resume = memoryResumes.get(userId) || null;
+      const userResumes = localStore
+        .findAll('resumes', (r) => String(r.userId) === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      resume = userResumes[0] || null;
       if (resume) {
-        analysis = memoryAnalyses.get(resume._id || resume.id) || null;
+        const resumeId = localStore.getId(resume);
+        const analyses = localStore
+          .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        analysis = analyses[0] || null;
       }
     }
 
@@ -666,6 +711,9 @@ const getResumeAnalysis = async (req, res) => {
         matchedSkills: analysis.matchedSkills || [],
         missingSkills: analysis.missingSkills || [],
         recommendations: analysis.recommendations || [],
+        skills: resume.parsedData?.skills || [],
+        education: resume.parsedData?.education || [],
+        experience: resume.parsedData?.experience || [],
         breakdown: analysis.rawAiResponse?.breakdown || {
           contactInfo: { score: 18, max: 20, feedback: 'Contact information present.' },
           skillsDensity: { score: 25, max: 30, feedback: 'Strong core skills.' },
@@ -684,7 +732,7 @@ const getResumeAnalysis = async (req, res) => {
 };
 
 /**
- * @desc Get recommended jobs ranked by match score with search, location, skill, experience filters
+ * @desc Get all active jobs ("Available Jobs") ranked by match score with company details
  * @route GET /api/candidate/jobs/recommended
  */
 const getRecommendedJobs = async (req, res) => {
@@ -693,17 +741,21 @@ const getRecommendedJobs = async (req, res) => {
     const {
       search,
       q,
+      company,
+      companyId,
       location,
       skill,
       experienceLevel,
       experience,
       jobType,
       minOverlap,
-      highOverlapOnly,
-      includeAll
+      highOverlapOnly
     } = req.query;
 
     const searchTerm = (search || q || '').trim().toLowerCase();
+    const compactSearchTerm = searchTerm.replace(/\s+/g, '');
+    const companyFilter = (company || '').trim().toLowerCase();
+    const companyIdFilter = (companyId || '').trim();
     const locFilter = (location || '').trim().toLowerCase();
     const expFilter = (experienceLevel || experience || '').trim().toLowerCase();
     const typeFilter = (jobType || '').trim().toLowerCase();
@@ -712,12 +764,12 @@ const getRecommendedJobs = async (req, res) => {
     const minSkillMatchPercentage = Number.isFinite(parsedMinOverlap) && parsedMinOverlap > 0
       ? parsedMinOverlap
       : (highOverlapOnly === 'true' ? 50 : 0);
-    const includeZeroOverlap = includeAll === 'true';
 
     let user = req.user;
     let resume = null;
     let analysis = null;
     let jobs = [];
+    let userApplications = [];
 
     if (isMongoConnected()) {
       const dbUser = await User.findById(userId).select('-password');
@@ -727,35 +779,41 @@ const getRecommendedJobs = async (req, res) => {
       if (resume) {
         analysis = await ResumeAnalysis.findOne({ resumeId: resume._id }).sort({ createdAt: -1 });
       }
-      jobs = await Job.find({ status: 'active' });
-      if (jobs.length === 0) {
-        jobs = DEFAULT_JOBS;
-      }
+      jobs = await Job.find({ status: 'active' }).sort({ createdAt: -1 });
+      userApplications = await Application.find({ candidateId: userId }).select('jobId status');
     } else {
-      user = memoryProfiles.get(userId) || req.user;
-      resume = memoryResumes.get(userId) || null;
+      user = localStore.findOne('users', (u) => localStore.getId(u) === userId) || req.user;
+      const userResumes = localStore
+        .findAll('resumes', (r) => String(r.userId) === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      resume = userResumes[0] || null;
       if (resume) {
-        analysis = memoryAnalyses.get(resume._id || resume.id) || null;
+        const resumeId = localStore.getId(resume);
+        const analyses = localStore
+          .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        analysis = analyses[0] || null;
       }
-      const { memoryRecruiterJobs } = require('./recruiterController');
-      const customJobs = Array.from(memoryRecruiterJobs.values()).filter(
-        (j) => (j.status || 'active') === 'active'
-      );
-      jobs = [...DEFAULT_JOBS];
-      for (const cj of customJobs) {
-        const cjId = (cj._id || cj.id).toString();
-        if (!jobs.some((j) => (j._id || j.id).toString() === cjId)) {
-          jobs.push(cj);
-        }
-      }
+      jobs = localStore
+        .findAll('jobs', (j) => (j.status || 'active') === 'active')
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      userApplications = localStore.findAll('applications', (a) => String(a.candidateId) === userId);
     }
+
+    const appliedMap = new Map();
+    userApplications.forEach((app) => {
+      const jid = app.jobId?._id ? app.jobId._id.toString() : String(app.jobId);
+      appliedMap.set(jid, app.status);
+    });
+
+    const { companyMapById, companyMapByRecruiter } = await loadCompaniesForJobs(jobs);
 
     const resumeSkills = Array.isArray(resume?.parsedData?.skills) ? resume.parsedData.skills : [];
     const profileSkills = Array.isArray(user?.skills) ? user.skills : [];
     const candidateSkills = resumeSkills.length > 0 ? resumeSkills : profileSkills;
     const skillSource = resumeSkills.length > 0 ? 'resume' : (profileSkills.length > 0 ? 'profile' : 'none');
 
-    // Recommend jobs with skill overlap via AI service (with local fallback)
+    // Always include all active jobs (minMatchedSkills: 0) unless user explicitly filters by minOverlap
     const recommendationResult = await aiService.recommendJobsWithAiService({
       resumeSkills: candidateSkills,
       jobs,
@@ -763,7 +821,7 @@ const getRecommendedJobs = async (req, res) => {
       resumeText: resume?.extractedText || '',
       experience: resume?.parsedData?.experience ?? null,
       minSkillMatchPercentage,
-      minMatchedSkills: candidateSkills.length > 0 && !includeZeroOverlap ? 1 : 0
+      minMatchedSkills: 0
     });
 
     const jobLookup = new Map(
@@ -779,18 +837,33 @@ const getRecommendedJobs = async (req, res) => {
         typeof s === 'string' ? s : s.name
       );
 
+      const cid = job.companyId ? String(job.companyId._id || job.companyId) : '';
+      const rid = job.recruiterId ? String(job.recruiterId._id || job.recruiterId) : '';
+      const companyDoc = (cid && companyMapById.get(cid)) || (rid && companyMapByRecruiter.get(rid)) || null;
+
       return {
         id: jobIdStr,
+        recruiterId: rid || null,
+        companyId: companyDoc ? (companyDoc._id || companyDoc.id).toString() : (cid || null),
         title: job.title || matchResult.jobTitle,
-        company: job.company || matchResult.company,
+        company: companyDoc?.name || job.company || matchResult.company,
+        companyLogo: companyDoc?.logo || null,
+        companyDescription: companyDoc?.description || '',
+        companyWebsite: companyDoc?.website || '',
+        companyIndustry: companyDoc?.industry || '',
         location: job.location,
         jobType: job.jobType,
         experienceLevel: job.experienceLevel,
+        experience: job.experience || '',
+        qualification: job.qualification || '',
         description: job.description,
-        requirements: job.requirements,
+        requirements: job.requirements || '',
+        salary: job.salary || '',
         salaryMin: job.salaryMin,
         salaryMax: job.salaryMax,
         status: job.status || 'active',
+        hasApplied: appliedMap.has(jobIdStr),
+        applicationStatus: appliedMap.get(jobIdStr) || null,
         matchScore: matchResult.matchScore,
         matchRating: matchResult.matchRating,
         overlapTier: matchResult.overlapTier,
@@ -816,13 +889,55 @@ const getRecommendedJobs = async (req, res) => {
       };
     });
 
-    // Apply query filters if provided
+    // Collect all available companies across active jobs so the UI Company Name dropdown stays complete even while filtered
+    const availableCompaniesMap = new Map();
+    matchedJobs.forEach((job) => {
+      const cName = (job.company || '').trim();
+      if (!cName) return;
+      const key = cName.toLowerCase();
+      if (!availableCompaniesMap.has(key)) {
+        availableCompaniesMap.set(key, {
+          id: job.companyId || null,
+          name: cName,
+          logo: job.companyLogo || null,
+          jobsCount: 1
+        });
+      } else {
+        availableCompaniesMap.get(key).jobsCount += 1;
+      }
+    });
+    const availableCompanies = Array.from(availableCompaniesMap.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+
+    if (companyIdFilter && companyIdFilter !== 'all') {
+      matchedJobs = matchedJobs.filter(
+        (job) => String(job.companyId || '') === companyIdFilter
+      );
+    }
+
+    if (companyFilter && companyFilter !== 'all') {
+      const compactCompanyFilter = companyFilter.replace(/\s+/g, '');
+      matchedJobs = matchedJobs.filter((job) => {
+        const jComp = (job.company || '').toLowerCase();
+        return (
+          jComp.includes(companyFilter) ||
+          (compactCompanyFilter && jComp.replace(/\s+/g, '').includes(compactCompanyFilter))
+        );
+      });
+    }
+
     if (searchTerm) {
       matchedJobs = matchedJobs.filter((job) => {
+        const jComp = (job.company || '').toLowerCase();
+        const jTitle = (job.title || '').toLowerCase();
         return (
-          (job.title || '').toLowerCase().includes(searchTerm) ||
-          (job.company || '').toLowerCase().includes(searchTerm) ||
+          jTitle.includes(searchTerm) ||
+          jComp.includes(searchTerm) ||
+          (compactSearchTerm && jComp.replace(/\s+/g, '').includes(compactSearchTerm)) ||
+          (compactSearchTerm && jTitle.replace(/\s+/g, '').includes(compactSearchTerm)) ||
           (job.description || '').toLowerCase().includes(searchTerm) ||
+          (job.qualification || '').toLowerCase().includes(searchTerm) ||
           (job.requirements && job.requirements.toLowerCase().includes(searchTerm)) ||
           job.requiredSkills.some((s) => s.toLowerCase().includes(searchTerm))
         );
@@ -865,7 +980,9 @@ const getRecommendedJobs = async (req, res) => {
       status: 'success',
       source: recommendationResult.source,
       skillSource,
+      hasResume: Boolean(resume),
       candidateExtractedSkills: candidateSkills,
+      companies: availableCompanies,
       totalJobs: matchedJobs.length,
       jobs: matchedJobs
     });
@@ -873,7 +990,7 @@ const getRecommendedJobs = async (req, res) => {
     console.error('Recommended Jobs Error:', error);
     return res.status(500).json({
       status: 'error',
-      message: 'Failed to fetch recommended jobs',
+      message: 'Failed to fetch available jobs',
       error: error.message
     });
   }
@@ -888,21 +1005,27 @@ const applyForJob = async (req, res) => {
     const userId = req.user._id ? req.user._id.toString() : req.user.id;
     const { jobId } = req.params;
 
+    if (req.user.role !== 'candidate' && req.user.role !== 'admin') {
+      return res.status(403).json({
+        status: 'fail',
+        message: 'Forbidden: Only authenticated candidates can apply for jobs'
+      });
+    }
+
     let resume = null;
     let job = null;
 
     if (isMongoConnected()) {
       resume = await Resume.findOne({ userId }).sort({ createdAt: -1 });
-      job = await Job.findById(jobId);
-    } else {
-      resume = memoryResumes.get(userId) || null;
-      job = DEFAULT_JOBS.find((j) => (j._id || j.id).toString() === jobId.toString());
-      if (!job) {
-        try {
-          const { memoryRecruiterJobs } = require('./recruiterController');
-          job = memoryRecruiterJobs?.get(jobId);
-        } catch (e) {}
+      if (mongoose.Types.ObjectId.isValid(jobId)) {
+        job = await Job.findById(jobId);
       }
+    } else {
+      const userResumes = localStore
+        .findAll('resumes', (r) => String(r.userId) === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      resume = userResumes[0] || null;
+      job = localStore.findOne('jobs', (j) => localStore.getId(j) === String(jobId));
     }
 
     if (!resume) {
@@ -919,15 +1042,20 @@ const applyForJob = async (req, res) => {
       });
     }
 
-    // Check duplicate application
+    if ((job.status || 'active') !== 'active') {
+      return res.status(400).json({
+        status: 'fail',
+        message: 'This job posting is no longer accepting applications'
+      });
+    }
+
     let existingApp = null;
     if (isMongoConnected()) {
       existingApp = await Application.findOne({ jobId, candidateId: userId });
     } else {
-      existingApp = Array.from(memoryApplications.values()).find(
-        (a) =>
-          (a.jobId || '').toString() === jobId.toString() &&
-          (a.candidateId || '').toString() === userId.toString()
+      existingApp = localStore.findOne(
+        'applications',
+        (a) => String(a.jobId) === String(jobId) && String(a.candidateId) === String(userId)
       );
     }
 
@@ -939,12 +1067,15 @@ const applyForJob = async (req, res) => {
       });
     }
 
-    // Calculate explainable match score
     let latestAnalysis = null;
+    const resumeId = (resume._id || resume.id).toString();
     if (isMongoConnected()) {
       latestAnalysis = await ResumeAnalysis.findOne({ resumeId: resume._id }).sort({ createdAt: -1 });
     } else {
-      latestAnalysis = memoryAnalyses.get(resume._id || resume.id) || null;
+      const analyses = localStore
+        .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      latestAnalysis = analyses[0] || null;
     }
 
     const matchResult = matchResumeWithJob(resume.parsedData?.skills || [], job, {
@@ -953,10 +1084,15 @@ const applyForJob = async (req, res) => {
       experience: resume.parsedData?.experience ?? null
     });
 
+    const recruiterId = job.recruiterId?._id ? job.recruiterId._id.toString() : String(job.recruiterId);
+    const companyId = job.companyId?._id ? job.companyId._id.toString() : (job.companyId ? String(job.companyId) : null);
+
     let savedApp = null;
     if (isMongoConnected()) {
       savedApp = await Application.create({
         jobId,
+        recruiterId,
+        companyId,
         candidateId: userId,
         resumeId: resume._id,
         analysisId: latestAnalysis?._id || null,
@@ -965,36 +1101,40 @@ const applyForJob = async (req, res) => {
         matchedSkills: matchResult.matchedSkills,
         missingSkills: matchResult.missingSkills,
         matchBreakdown: matchResult.matchBreakdown,
-        status: 'applied',
-        recruiterNotes: 'Application submitted via Candidate Dashboard.'
+        status: 'pending',
+        recruiterNotes: ''
       });
     } else {
       const generatedAppId = new mongoose.Types.ObjectId().toString();
-      savedApp = {
+      savedApp = localStore.insertOne('applications', {
         _id: generatedAppId,
         id: generatedAppId,
-        jobId: jobId.toString(),
-        candidateId: userId.toString(),
-        resumeId: (resume._id || resume.id).toString(),
+        jobId: String(jobId),
+        recruiterId,
+        companyId,
+        candidateId: String(userId),
+        resumeId,
         analysisId: latestAnalysis?._id || latestAnalysis?.id || null,
         matchScore: matchResult.matchScore,
         skillMatchPercentage: matchResult.skillMatchPercentage,
         matchedSkills: matchResult.matchedSkills,
         missingSkills: matchResult.missingSkills,
         matchBreakdown: matchResult.matchBreakdown,
-        status: 'applied',
-        recruiterNotes: 'Application submitted via Candidate Dashboard.',
-        createdAt: new Date().toISOString()
-      };
-      memoryApplications.set(generatedAppId, savedApp);
+        status: 'pending',
+        recruiterNotes: ''
+      });
     }
 
     return res.status(201).json({
       status: 'success',
-      message: `Successfully applied for ${job.title} at ${job.company}`,
+      message: 'Application Submitted Successfully',
       application: {
-        id: savedApp._id || savedApp.id,
-        jobId,
+        id: (savedApp._id || savedApp.id).toString(),
+        jobId: String(jobId),
+        recruiterId,
+        companyId,
+        candidateId: String(userId),
+        resumeId,
         jobTitle: job.title,
         company: job.company,
         matchScore: matchResult.matchScore,
@@ -1003,6 +1143,7 @@ const applyForJob = async (req, res) => {
         missingSkills: matchResult.missingSkills,
         matchBreakdown: matchResult.matchBreakdown,
         status: savedApp.status,
+        statusLabel: formatStatusLabel(savedApp.status),
         appliedAt: savedApp.createdAt
       }
     });
@@ -1023,7 +1164,7 @@ const applyForJob = async (req, res) => {
 };
 
 /**
- * @desc Get all jobs applied by this candidate
+ * @desc Get all jobs applied by this candidate ("My Applications")
  * @route GET /api/candidate/applications
  */
 const getApplications = async (req, res) => {
@@ -1031,30 +1172,30 @@ const getApplications = async (req, res) => {
     const userId = req.user._id ? req.user._id.toString() : req.user.id;
     let list = [];
 
-    const formatStatusLabel = (st) => {
-      if (!st) return 'Applied';
-      const s = st.toLowerCase();
-      if (s === 'hired' || s === 'selected') return 'Selected';
-      if (s === 'shortlisted') return 'Shortlisted';
-      if (s === 'rejected') return 'Rejected';
-      if (s === 'applied') return 'Applied';
-      return s.charAt(0).toUpperCase() + s.slice(1).replace('_', ' ');
-    };
-
     if (isMongoConnected()) {
       const apps = await Application.find({ candidateId: userId })
         .populate('jobId')
+        .populate('companyId')
         .sort({ createdAt: -1 });
+
+      const jobsList = apps.map((a) => a.jobId).filter(Boolean);
+      const { companyMapById, companyMapByRecruiter } = await loadCompaniesForJobs(jobsList);
 
       list = apps.map((app) => {
         const canonicalStatus = app.status === 'hired' ? 'selected' : app.status;
+        const job = app.jobId || {};
+        const cid = app.companyId?._id ? app.companyId._id.toString() : (job.companyId ? String(job.companyId) : '');
+        const rid = job.recruiterId ? String(job.recruiterId) : '';
+        const comp = app.companyId?.name ? app.companyId : ((cid && companyMapById.get(cid)) || (rid && companyMapByRecruiter.get(rid)) || null);
+
         return {
           id: app._id.toString(),
-          jobId: app.jobId?._id ? app.jobId._id.toString() : app.jobId,
-          jobTitle: app.jobId?.title || 'Engineering Role',
-          company: app.jobId?.company || 'Technology Company',
-          location: app.jobId?.location || 'Remote',
-          jobType: app.jobId?.jobType || 'Full-time',
+          jobId: job._id ? job._id.toString() : String(app.jobId),
+          jobTitle: job.title || 'Job Opening',
+          company: comp?.name || job.company || 'Company',
+          companyLogo: comp?.logo || null,
+          location: job.location || '',
+          jobType: job.jobType || 'full-time',
           matchScore: app.matchScore,
           skillMatchPercentage: app.skillMatchPercentage ?? null,
           matchedSkills: app.matchedSkills || [],
@@ -1062,41 +1203,34 @@ const getApplications = async (req, res) => {
           matchBreakdown: app.matchBreakdown || null,
           status: canonicalStatus,
           statusLabel: formatStatusLabel(app.status),
-          recruiterNotes: app.recruiterNotes,
-          appliedAt: app.createdAt
+          recruiterNotes: app.recruiterNotes || '',
+          appliedAt: app.createdAt,
+          updatedAt: app.updatedAt
         };
       });
     } else {
-      const userApps = Array.from(memoryApplications.values()).filter(
-        (app) => (app.candidateId || '').toString() === userId.toString()
-      );
+      const userApps = localStore
+        .findAll('applications', (app) => String(app.candidateId) === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+      const jobs = localStore.findAll('jobs');
+      const { companyMapById, companyMapByRecruiter } = await loadCompaniesForJobs(jobs);
 
       list = userApps.map((app) => {
-        let job = DEFAULT_JOBS.find(
-          (j) => (j._id || j.id).toString() === (app.jobId || '').toString()
-        );
-        if (!job) {
-          try {
-            const { memoryRecruiterJobs } = require('./recruiterController');
-            job = memoryRecruiterJobs?.get(app.jobId);
-          } catch (e) {}
-        }
-        if (!job) {
-          job = {
-            title: 'Software Developer',
-            company: 'TechCorp Solutions',
-            location: 'Remote',
-            jobType: 'full-time'
-          };
-        }
+        const job = jobs.find((j) => localStore.getId(j) === String(app.jobId)) || {};
+        const cid = app.companyId ? String(app.companyId) : (job.companyId ? String(job.companyId) : '');
+        const rid = app.recruiterId ? String(app.recruiterId) : (job.recruiterId ? String(job.recruiterId) : '');
+        const comp = (cid && companyMapById.get(cid)) || (rid && companyMapByRecruiter.get(rid)) || null;
         const canonicalStatus = app.status === 'hired' ? 'selected' : app.status;
+
         return {
-          id: app._id || app.id,
-          jobId: app.jobId,
-          jobTitle: job.title,
-          company: job.company,
-          location: job.location,
-          jobType: job.jobType,
+          id: localStore.getId(app),
+          jobId: String(app.jobId),
+          jobTitle: job.title || 'Job Opening',
+          company: comp?.name || job.company || 'Company',
+          companyLogo: comp?.logo || null,
+          location: job.location || '',
+          jobType: job.jobType || 'full-time',
           matchScore: app.matchScore,
           skillMatchPercentage: app.skillMatchPercentage ?? null,
           matchedSkills: app.matchedSkills || [],
@@ -1104,8 +1238,9 @@ const getApplications = async (req, res) => {
           matchBreakdown: app.matchBreakdown || null,
           status: canonicalStatus,
           statusLabel: formatStatusLabel(app.status),
-          recruiterNotes: app.recruiterNotes,
-          appliedAt: app.createdAt
+          recruiterNotes: app.recruiterNotes || '',
+          appliedAt: app.createdAt,
+          updatedAt: app.updatedAt || app.createdAt
         };
       });
     }
@@ -1135,22 +1270,32 @@ const getApplicationStatus = async (req, res) => {
 
     let app = null;
     let job = null;
+    let comp = null;
 
     if (isMongoConnected()) {
-      app = await Application.findOne({ _id: id, candidateId: userId }).populate('jobId');
-      if (app) job = app.jobId;
-    } else {
-      app = memoryApplications.get(id);
-      if (app && (app.candidateId || '').toString() === userId.toString()) {
-        job = DEFAULT_JOBS.find((j) => (j._id || j.id).toString() === (app.jobId || '').toString());
-        if (!job) {
-          try {
-            const { memoryRecruiterJobs } = require('./recruiterController');
-            job = memoryRecruiterJobs?.get(app.jobId);
-          } catch (e) {}
+      if (mongoose.Types.ObjectId.isValid(id)) {
+        app = await Application.findOne({ _id: id, candidateId: userId })
+          .populate('jobId')
+          .populate('companyId');
+        if (app) {
+          job = app.jobId;
+          comp = app.companyId;
         }
-      } else {
-        app = null;
+      }
+    } else {
+      const candidateApp = localStore.findOne(
+        'applications',
+        (a) => localStore.getId(a) === String(id) && String(a.candidateId) === userId
+      );
+      if (candidateApp) {
+        app = candidateApp;
+        job = localStore.findOne('jobs', (j) => localStore.getId(j) === String(app.jobId));
+        const cid = app.companyId || job?.companyId;
+        const rid = app.recruiterId || job?.recruiterId;
+        comp =
+          (cid && localStore.findOne('companies', (c) => localStore.getId(c) === String(cid))) ||
+          (rid && localStore.findOne('companies', (c) => String(c.recruiterId) === String(rid))) ||
+          null;
       }
     }
 
@@ -1162,22 +1307,24 @@ const getApplicationStatus = async (req, res) => {
     }
 
     const canonicalStatus = app.status === 'hired' ? 'selected' : app.status;
-    const isSelected = ['selected', 'hired'].includes(app.status);
     const isShortlisted = ['shortlisted', 'selected', 'hired'].includes(app.status);
     const isRejected = app.status === 'rejected';
+    const isPending = ['pending', 'applied', 'under_review'].includes(app.status);
 
     const stages = [
       {
-        key: 'applied',
-        label: 'Applied',
-        description: 'Resume received and application registered in system',
+        key: 'pending',
+        label: 'Pending',
+        description: 'Application submitted with resume and AI match score; awaiting recruiter review',
         isComplete: true,
         date: app.createdAt
       },
       {
         key: 'shortlisted',
         label: 'Shortlisted',
-        description: 'Candidate profile and AI match score shortlisted by recruiter',
+        description: isShortlisted
+          ? 'Candidate shortlisted by the recruiter'
+          : 'Awaiting recruiter shortlisting decision',
         isComplete: isShortlisted,
         date: isShortlisted ? (app.updatedAt || app.createdAt) : null
       },
@@ -1186,37 +1333,21 @@ const getApplicationStatus = async (req, res) => {
         label: 'Rejected',
         description: isRejected
           ? 'Application not moving forward at this time'
-          : 'Candidate screening not rejected',
+          : isPending
+          ? 'Under review'
+          : 'Not rejected',
         isComplete: isRejected,
         date: isRejected ? (app.updatedAt || app.createdAt) : null
-      },
-      {
-        key: 'selected',
-        label: 'Selected',
-        description: isSelected
-          ? 'Candidate selected for the position and offer extended'
-          : 'Final candidate selection',
-        isComplete: isSelected,
-        date: isSelected ? (app.updatedAt || app.createdAt) : null
       }
     ];
-
-    const formatStatusLabel = (st) => {
-      if (!st) return 'Applied';
-      const s = st.toLowerCase();
-      if (s === 'hired' || s === 'selected') return 'Selected';
-      if (s === 'shortlisted') return 'Shortlisted';
-      if (s === 'rejected') return 'Rejected';
-      if (s === 'applied') return 'Applied';
-      return s.charAt(0).toUpperCase() + s.slice(1).replace('_', ' ');
-    };
 
     return res.status(200).json({
       status: 'success',
       application: {
-        id: app._id || app.id,
-        jobTitle: job?.title || 'Software Role',
-        company: job?.company || 'Hiring Company',
+        id: (app._id || app.id).toString(),
+        jobTitle: job?.title || 'Job Opening',
+        company: comp?.name || job?.company || 'Company',
+        companyLogo: comp?.logo || null,
         matchScore: app.matchScore,
         skillMatchPercentage: app.skillMatchPercentage ?? null,
         matchedSkills: app.matchedSkills || [],
@@ -1226,7 +1357,8 @@ const getApplicationStatus = async (req, res) => {
         statusLabel: formatStatusLabel(app.status),
         recruiterNotes: app.recruiterNotes || 'No notes provided yet.',
         stages,
-        appliedAt: app.createdAt
+        appliedAt: app.createdAt,
+        updatedAt: app.updatedAt || app.createdAt
       }
     });
   } catch (error) {
@@ -1261,17 +1393,18 @@ const compareResumeWithJob = async (req, res) => {
         job = await Job.findById(jobId);
       }
     } else {
-      resume = memoryResumes.get(userId) || null;
+      const userResumes = localStore
+        .findAll('resumes', (r) => String(r.userId) === userId)
+        .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+      resume = userResumes[0] || null;
       if (resume) {
-        analysis = memoryAnalyses.get(resume._id || resume.id) || null;
+        const resumeId = localStore.getId(resume);
+        const analyses = localStore
+          .findAll('analyses', (a) => String(a.resumeId) === resumeId)
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        analysis = analyses[0] || null;
       }
-      job = DEFAULT_JOBS.find((j) => (j._id || j.id).toString() === jobId.toString()) || null;
-      if (!job) {
-        try {
-          const { memoryRecruiterJobs } = require('./recruiterController');
-          job = memoryRecruiterJobs?.get(jobId) || null;
-        } catch (e) {}
-      }
+      job = localStore.findOne('jobs', (j) => localStore.getId(j) === String(jobId));
     }
 
     if (!job) {
@@ -1346,15 +1479,11 @@ module.exports = {
   updateProfile,
   uploadResume,
   getLatestResume,
+  downloadMyResume,
   getResumeAnalysis,
   getRecommendedJobs,
   applyForJob,
   getApplications,
   getApplicationStatus,
-  compareResumeWithJob,
-  // Exported for in-memory fallback sharing
-  memoryApplications,
-  memoryResumes,
-  memoryProfiles,
-  DEFAULT_JOBS
+  compareResumeWithJob
 };

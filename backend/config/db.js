@@ -11,9 +11,13 @@ const connectDB = async () => {
     return true;
   }
 
-  const mongoUri =
-    process.env.MONGODB_URI ||
-    'mongodb://localhost:27017/resume_analyzer';
+  const configuredUri = (process.env.MONGODB_URI || '').trim();
+  if (process.env.NODE_ENV === 'production' && !configuredUri) {
+    console.error('❌ [Database] MONGODB_URI is not set in production environment.');
+    return false;
+  }
+
+  const mongoUri = configuredUri || 'mongodb://localhost:27017/resume_analyzer';
 
   try {
     const conn = await mongoose.connect(mongoUri, {

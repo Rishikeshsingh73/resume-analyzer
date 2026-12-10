@@ -11,7 +11,7 @@ import {
 } from '../utils/validation';
 
 export const AuthModal = () => {
-  const { login, register, loginAsDemoCandidate, loginAsDemoRecruiter, authError } = useAuth();
+  const { login, register, authError } = useAuth();
   const [selectedRole, setSelectedRole] = useState('recruiter');
   const [isRegister, setIsRegister] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -99,30 +99,6 @@ export const AuthModal = () => {
     }
   };
 
-  const handleDemoCandidate = async () => {
-    setLoading(true);
-    setLocalError('');
-    try {
-      await loginAsDemoCandidate();
-    } catch (err) {
-      setLocalError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDemoRecruiter = async () => {
-    setLoading(true);
-    setLocalError('');
-    try {
-      await loginAsDemoRecruiter();
-    } catch (err) {
-      setLocalError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const activeError = localError || authError;
 
   return (
@@ -181,35 +157,6 @@ export const AuthModal = () => {
               <span>Candidate</span>
             </button>
           </div>
-        </div>
-
-        {/* 1-Click Demo Buttons */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {selectedRole === 'recruiter' ? (
-            <button
-              type="button"
-              className="btn btn-demo"
-              onClick={handleDemoRecruiter}
-              disabled={loading}
-            >
-              {loading ? <ButtonSpinner /> : <SparklesIcon size={17} />}
-              <span>1-Click Demo Recruiter Login (TechCorp)</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-demo"
-              onClick={handleDemoCandidate}
-              disabled={loading}
-            >
-              {loading ? <ButtonSpinner /> : <SparklesIcon size={17} />}
-              <span>1-Click Demo Candidate Login (Alex Sharma)</span>
-            </button>
-          )}
-        </div>
-
-        <div className="auth-divider">
-          <span>or continue with email</span>
         </div>
 
         <AlertBanner

@@ -4,6 +4,10 @@ const jwt = require('jsonwebtoken');
 const JWT_SECRET = process.env.JWT_SECRET || 'resume_analyzer_default_secret_key_2026';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.warn('⚠️ [Security] JWT_SECRET environment variable is not set in production. Set a strong secret immediately.');
+}
+
 /**
  * Hash plain text password using bcryptjs
  * @param {string} password 

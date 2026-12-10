@@ -11,10 +11,12 @@ const {
 const normalizeServiceUrl = (url) => {
   let normalized = (url || 'http://127.0.0.1:8000').trim().replace(/\/+$/, '');
   if (normalized && !/^https?:\/\//i.test(normalized)) {
+    const hostWithoutPort = normalized.split('/')[0].split(':')[0];
     const isLocalOrInternal =
-      normalized.startsWith('localhost') ||
-      normalized.startsWith('127.0.0.1') ||
-      normalized.includes('.internal');
+      hostWithoutPort === 'localhost' ||
+      hostWithoutPort === '127.0.0.1' ||
+      hostWithoutPort.includes('.internal') ||
+      !hostWithoutPort.includes('.');
     normalized = `${isLocalOrInternal ? 'http' : 'https'}://${normalized}`;
   }
   return normalized;

@@ -200,6 +200,45 @@ export const ResumeAnalysisSection = ({ onNavigateToJobs, onNavigateToUpload }) 
         </Card>
       </div>
 
+      {/* Extracted Education & Experience */}
+      {(analysis.education?.length > 0 || analysis.experience?.length > 0) && (
+        <div className="skills-matrix-grid">
+          <Card>
+            <div className="matrix-title">
+              <CheckCircleIcon size={20} className="text-accent" />
+              <h3>Extracted Education</h3>
+            </div>
+            {analysis.education?.length > 0 ? (
+              <div className="skills-cloud">
+                {analysis.education.map((edu, idx) => (
+                  <span key={idx} className="skill-pill">
+                    {edu}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted">No degree qualifications detected.</p>
+            )}
+          </Card>
+
+          <Card>
+            <div className="matrix-title">
+              <SparklesIcon size={20} className="text-accent" />
+              <h3>Extracted Experience</h3>
+            </div>
+            {analysis.experience?.length > 0 ? (
+              <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.84rem', color: 'var(--text)', lineHeight: 1.55 }}>
+                {analysis.experience.slice(0, 6).map((exp, idx) => (
+                  <li key={idx}>{exp}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted">No work experience lines detected.</p>
+            )}
+          </Card>
+        </div>
+      )}
+
       {/* AI Recommendations */}
       <Card>
         <div className="card-header-flex">

@@ -34,6 +34,22 @@ const userSchema = new mongoose.Schema(
       default: null,
       trim: true
     },
+    companyId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null
+    },
+    headline: {
+      type: String,
+      default: null,
+      trim: true
+    },
+    skills: [
+      {
+        type: String,
+        trim: true
+      }
+    ],
     companyWebsite: {
       type: String,
       default: null,

@@ -24,7 +24,6 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
         setActiveResume(res.resume);
       }
     } catch {
-      // 404 is expected when no resume has been uploaded yet
       setActiveResume(null);
     } finally {
       setLoading(false);
@@ -55,7 +54,7 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
 
       setStatusMsg({
         type: 'success',
-        text: `Resume "${file.name}" uploaded and parsed successfully! ATS score computed.`
+        text: `Resume "${file.name}" uploaded and analyzed! Skills, education, and experience extracted.`
       });
 
       await fetchActiveResume();
@@ -71,6 +70,23 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+    }
+  };
+
+  const handleDownloadOwnResume = async () => {
+    if (!activeResume) return;
+    try {
+      const blob = await candidateAPI.downloadResume(activeResume.id);
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', activeResume.fileName || 'resume.pdf');
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setStatusMsg({ type: 'error', text: err.message || 'Failed to download resume' });
     }
   };
 
@@ -102,9 +118,9 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
     <div className="section-container">
       <div className="section-header">
         <div>
-          <h2>Resume Upload & Text Extraction</h2>
+          <h2>Resume Upload &amp; AI Extraction</h2>
           <p className="text-secondary">
-            Upload your resume in PDF, DOCX, DOC, or TXT format for automatic skill extraction and AI-driven ATS evaluation.
+            Upload your PDF or DOCX resume to extract your skills, education, and experience and match with available jobs.
           </p>
         </div>
       </div>
@@ -149,9 +165,9 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
             <div className="upload-icon-circle">
               <UploadCloudIcon size={32} />
             </div>
-            <h3>{uploading ? 'Processing Resume...' : 'Drop your resume here, or click to browse'}</h3>
+            <h3>{uploading ? 'Analyzing Resume with AI...' : 'Drop your PDF or DOCX resume here'}</h3>
             <p className="text-secondary text-sm">
-              Supports PDF, DOCX, DOC, and TXT files up to 10MB
+              Supports PDF and DOCX files up to 10MB
             </p>
 
             {uploading && (
@@ -159,13 +175,13 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
                 <div className="progress-bar-bg">
                   <div className="progress-bar-fill" style={{ width: `${progress}%` }}></div>
                 </div>
-                <span className="progress-text">{progress}% Uploading & Parsing...</span>
+                <span className="progress-text">{progress}% Uploading &amp; Extracting...</span>
               </div>
             )}
 
             {!uploading && (
               <button type="button" className="btn btn-primary" style={{ marginTop: '6px' }}>
-                Select Resume File
+                Select PDF / DOCX File
               </button>
             )}
           </div>
@@ -174,10 +190,10 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
         {/* Active Resume Card */}
         <Card>
           <div className="card-header-flex">
-            <h3>Active Resume</h3>
+            <h3>Active Resume &amp; Extracted Profile</h3>
             {activeResume && (
               <span className="status-pill status-active">
-                <CheckCircleIcon size={13} /> Ready for Applications
+                <CheckCircleIcon size={13} /> Ready to Apply
               </span>
             )}
           </div>
@@ -194,35 +210,75 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
             </div>
           ) : activeResume ? (
             <div>
-              <div className="file-meta-box">
-                <FileTextIcon size={30} className="text-accent" />
-                <div>
-                  <h4 className="file-name">{activeResume.fileName}</h4>
-                  <p className="file-sub">
-                    {formatFileSize(activeResume.fileSize)} • Uploaded{' '}
-                    {new Date(activeResume.uploadedAt).toLocaleDateString(undefined, {
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric'
-                    })}
-                  </p>
+              <div className="file-meta-box" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <FileTextIcon size={30} className="text-accent" />
+                  <div>
+                    <h4 className="file-name">{activeResume.fileName}</h4>
+                    <p className="file-sub">
+                      {formatFileSize(activeResume.fileSize)} • Uploaded{' '}
+                      {new Date(activeResume.uploadedAt).toLocaleDateString(undefined, {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric'
+                      })}
+                    </p>
+                  </div>
                 </div>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownloadOwnResume}>
+                  Download
+                </button>
               </div>
 
-              {activeResume.skills && activeResume.skills.length > 0 && (
-                <div className="extracted-skills-group">
-                  <span className="group-label">Extracted Skills ({activeResume.skills.length}):</span>
+              {/* Extracted Skills */}
+              <div className="extracted-skills-group">
+                <span className="group-label">
+                  Extracted Skills ({activeResume.skills?.length || 0}):
+                </span>
+                {activeResume.skills && activeResume.skills.length > 0 ? (
                   <div className="skills-cloud">
                     {activeResume.skills.map((s) => (
-                      <span key={s} className="skill-pill-sm">
+                      <span key={s} className="skill-pill-sm skill-tag-matched">
                         {s}
                       </span>
                     ))}
                   </div>
-                </div>
-              )}
+                ) : (
+                  <p className="text-xs text-muted">No skills detected.</p>
+                )}
+              </div>
 
-              {activeResume.contactInfo && (
+              {/* Extracted Education */}
+              <div className="extracted-skills-group">
+                <span className="group-label">Extracted Education:</span>
+                {activeResume.education && activeResume.education.length > 0 ? (
+                  <div className="skills-cloud">
+                    {activeResume.education.map((edu, idx) => (
+                      <span key={idx} className="skill-pill-sm">
+                        {edu}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted">No formal degree tags detected.</p>
+                )}
+              </div>
+
+              {/* Extracted Experience */}
+              <div className="extracted-skills-group">
+                <span className="group-label">Extracted Experience:</span>
+                {activeResume.experience && activeResume.experience.length > 0 ? (
+                  <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.82rem', color: 'var(--text)', lineHeight: 1.5 }}>
+                    {activeResume.experience.slice(0, 5).map((exp, idx) => (
+                      <li key={idx}>{exp}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted">No work experience entries detected.</p>
+                )}
+              </div>
+
+              {activeResume.contactInfo && (activeResume.contactInfo.email || activeResume.contactInfo.phone) && (
                 <div className="contact-preview-box">
                   <span className="group-label">Detected Contact Info:</span>
                   <p className="text-sm">
@@ -250,7 +306,7 @@ export const ResumeUploadSection = ({ onUploadSuccess }) => {
             <EmptyState
               icon={FileTextIcon}
               title="No Resume Uploaded Yet"
-              description="Upload your resume on the left to calculate your ATS score, extract skills, and unlock 1-click applications."
+              description="Upload your PDF or DOCX resume on the left to extract your skills, education, and experience and unlock Apply Now."
             />
           )}
         </Card>

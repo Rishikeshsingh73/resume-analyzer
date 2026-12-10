@@ -2,6 +2,14 @@ import axios from 'axios';
 
 const rawApiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').trim().replace(/\/+$/, '');
 const API_BASE_URL = rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`;
+export const API_ORIGIN = API_BASE_URL.replace(/\/api$/, '');
+
+export const resolveAssetUrl = (assetPath) => {
+  if (!assetPath) return null;
+  if (/^(https?:\/\/|data:|blob:)/i.test(assetPath)) return assetPath;
+  const normalized = assetPath.startsWith('/') ? assetPath : `/${assetPath}`;
+  return `${API_ORIGIN}${normalized}`;
+};
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -82,6 +90,11 @@ export const candidateAPI = {
     const res = await api.get('/candidate/resume');
     return res.data;
   },
+  downloadResume: async (resumeId) => {
+    const endpoint = resumeId ? `/candidate/resume/${resumeId}/download` : '/candidate/resume/download';
+    const res = await api.get(endpoint, { responseType: 'blob' });
+    return res.data;
+  },
   getResumeAnalysis: async () => {
     const res = await api.get('/candidate/resume/analysis');
     return res.data;
@@ -121,6 +134,36 @@ export const recruiterAPI = {
     const res = await api.put('/recruiter/profile', profileData);
     return res.data;
   },
+  uploadCompanyLogo: async (file) => {
+    const formData = new FormData();
+    formData.append('logo', file);
+    const res = await api.post('/recruiter/company/logo', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data'
+      }
+    });
+    return res.data;
+  },
+  getCompanies: async () => {
+    const res = await api.get('/recruiter/companies');
+    return res.data;
+  },
+  createCompany: async (companyData) => {
+    const res = await api.post('/recruiter/companies', companyData);
+    return res.data;
+  },
+  updateCompany: async (companyId, companyData) => {
+    const res = await api.put(`/recruiter/companies/${companyId}`, companyData);
+    return res.data;
+  },
+  deleteCompany: async (companyId) => {
+    const res = await api.delete(`/recruiter/companies/${companyId}`);
+    return res.data;
+  },
+  getCompanyApplicants: async (companyId, params = {}) => {
+    const res = await api.get(`/recruiter/companies/${companyId}/applicants`, { params });
+    return res.data;
+  },
   getJobs: async (params = {}) => {
     const res = await api.get('/recruiter/jobs', { params });
     return res.data;
@@ -151,6 +194,12 @@ export const recruiterAPI = {
   },
   getApplicationDetail: async (applicationId) => {
     const res = await api.get(`/recruiter/applicants/${applicationId}`);
+    return res.data;
+  },
+  downloadApplicantResume: async (applicationId) => {
+    const res = await api.get(`/recruiter/applications/${applicationId}/resume`, {
+      responseType: 'blob'
+    });
     return res.data;
   },
   updateApplicationStatus: async (applicationId, status, notes) => {

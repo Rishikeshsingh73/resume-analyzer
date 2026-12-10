@@ -1,4 +1,5 @@
 const User = require('./User');
+const Company = require('./Company');
 const Job = require('./Job');
 const Application = require('./Application');
 const Resume = require('./Resume');
@@ -8,6 +9,7 @@ const JobSkill = require('./JobSkill');
 
 module.exports = {
   User,
+  Company,
   Job,
   Application,
   Resume,

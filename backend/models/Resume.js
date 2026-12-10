@@ -29,6 +29,11 @@ const resumeSchema = new mongoose.Schema(
       type: Number,
       default: null
     },
+    fileContentBase64: {
+      type: String,
+      default: null,
+      select: false
+    },
     extractedText: {
       type: String,
       default: ''

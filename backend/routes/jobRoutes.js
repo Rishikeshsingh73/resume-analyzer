@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect, optionalAuth, isRecruiter } = require('../middleware/authMiddleware');
+const { protect, optionalAuth, isRecruiter, isCandidate } = require('../middleware/authMiddleware');
 const jobController = require('../controllers/jobController');
 const candidateController = require('../controllers/candidateController');
 
@@ -44,7 +44,7 @@ router.post('/:id/compare', optionalAuth, jobController.compareSkillsForJob);
  * @desc Candidate applies for job opening using active resume
  * @access Private (Candidate)
  */
-router.post('/:id/apply', protect, (req, res, next) => {
+router.post('/:id/apply', protect, isCandidate, (req, res, next) => {
   req.params.jobId = req.params.id;
   return candidateController.applyForJob(req, res, next);
 });

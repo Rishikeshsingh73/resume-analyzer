@@ -30,6 +30,7 @@ import {
 
 export const JobManagementSection = ({ onViewApplicantsForJob }) => {
   const [jobs, setJobs] = useState([]);
+  const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -37,6 +38,7 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
 
   // Search & Multi-Filter States
   const [searchQuery, setSearchQuery] = useState('');
+  const [companyFilter, setCompanyFilter] = useState('all');
   const [locationFilter, setLocationFilter] = useState('all');
   const [skillFilter, setSkillFilter] = useState('all');
   const [experienceFilter, setExperienceFilter] = useState('all');
@@ -55,9 +57,12 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
   // Form Fields
   const [title, setTitle] = useState('');
   const [company, setCompany] = useState('');
+  const [companyId, setCompanyId] = useState('');
   const [location, setLocation] = useState('');
   const [jobType, setJobType] = useState('full-time');
   const [experienceLevel, setExperienceLevel] = useState('mid');
+  const [experience, setExperience] = useState('');
+  const [qualification, setQualification] = useState('');
   const [salaryMin, setSalaryMin] = useState('');
   const [salaryMax, setSalaryMax] = useState('');
   const [status, setStatus] = useState('active');
@@ -77,20 +82,25 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
     try {
       const params = {};
       if (searchQuery.trim()) params.search = searchQuery.trim();
+      if (companyFilter !== 'all') params.companyId = companyFilter;
       if (locationFilter !== 'all') params.location = locationFilter;
       if (skillFilter !== 'all') params.skill = skillFilter;
       if (experienceFilter !== 'all') params.experience = experienceFilter;
       if (jobTypeFilter !== 'all') params.jobType = jobTypeFilter;
       if (statusFilter !== 'all') params.status = statusFilter;
 
-      const res = await recruiterAPI.getJobs(params);
+      const [res, compRes] = await Promise.all([
+        recruiterAPI.getJobs(params),
+        recruiterAPI.getCompanies().catch(() => ({ companies: [] }))
+      ]);
       setJobs(res.jobs || []);
+      setCompanies(compRes.companies || []);
     } catch (err) {
       setError(err.message || 'Failed to fetch jobs');
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, locationFilter, skillFilter, experienceFilter, jobTypeFilter, statusFilter]);
+  }, [searchQuery, companyFilter, locationFilter, skillFilter, experienceFilter, jobTypeFilter, statusFilter]);
 
   useEffect(() => {
     fetchJobs();
@@ -120,16 +130,18 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
   const activeFiltersCount = useMemo(() => {
     let count = 0;
     if (searchQuery.trim()) count++;
+    if (companyFilter !== 'all') count++;
     if (locationFilter !== 'all') count++;
     if (skillFilter !== 'all') count++;
     if (experienceFilter !== 'all') count++;
     if (jobTypeFilter !== 'all') count++;
     if (statusFilter !== 'all') count++;
     return count;
-  }, [searchQuery, locationFilter, skillFilter, experienceFilter, jobTypeFilter, statusFilter]);
+  }, [searchQuery, companyFilter, locationFilter, skillFilter, experienceFilter, jobTypeFilter, statusFilter]);
 
   const clearAllFilters = () => {
     setSearchQuery('');
+    setCompanyFilter('all');
     setLocationFilter('all');
     setSkillFilter('all');
     setExperienceFilter('all');
@@ -147,20 +159,20 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
   const openCreateModal = () => {
     setEditingJob(null);
     setTitle('');
-    setCompany('');
-    setLocation('Bengaluru, India (Hybrid)');
+    const defaultComp = companies.find((c) => c.isPrimary) || companies[0] || null;
+    setCompany(defaultComp?.name || '');
+    setCompanyId(defaultComp?.id || '');
+    setLocation('');
     setJobType('full-time');
     setExperienceLevel('mid');
-    setSalaryMin('800000');
-    setSalaryMax('1500000');
+    setExperience('');
+    setQualification('');
+    setSalaryMin('');
+    setSalaryMax('');
     setStatus('active');
     setDescription('');
     setRequirements('');
-    setSkillsList([
-      { name: 'React.js', isRequired: true },
-      { name: 'Node.js', isRequired: true },
-      { name: 'TypeScript', isRequired: false }
-    ]);
+    setSkillsList([]);
     setNewSkillName('');
     resetModalForm();
     setModalOpen(true);
@@ -170,9 +182,12 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
     setEditingJob(job);
     setTitle(job.title || '');
     setCompany(job.company || '');
+    setCompanyId(job.companyId || '');
     setLocation(job.location || '');
     setJobType(job.jobType || 'full-time');
     setExperienceLevel(job.experienceLevel || 'mid');
+    setExperience(job.experience || '');
+    setQualification(job.qualification || '');
     setSalaryMin(job.salaryMin ? String(job.salaryMin) : '');
     setSalaryMax(job.salaryMax ? String(job.salaryMax) : '');
     setStatus(job.status || 'active');
@@ -264,10 +279,13 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
 
     const payload = {
       title: title.trim(),
-      company: company || undefined,
+      company: company.trim() || undefined,
+      companyId: companyId || undefined,
       location: location.trim(),
       jobType,
       experienceLevel,
+      experience: experience.trim(),
+      qualification: qualification.trim(),
       salaryMin: salaryMin ? Number(salaryMin) : null,
       salaryMax: salaryMax ? Number(salaryMax) : null,
       status,
@@ -497,6 +515,24 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
         </div>
 
         <div className="filter-grid">
+          {companies.length > 0 && (
+            <div className="filter-select-group">
+              <label htmlFor="rec-comp-filter">Company</label>
+              <select
+                id="rec-comp-filter"
+                value={companyFilter}
+                onChange={(e) => setCompanyFilter(e.target.value)}
+              >
+                <option value="all">All Companies ({companies.length})</option>
+                {companies.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="filter-select-group">
             <label htmlFor="rec-loc-filter">
               <MapPinIcon size={13} /> Location
@@ -672,9 +708,19 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
                       ₹{(job.salaryMin || 0).toLocaleString()} - ₹{(job.salaryMax || 0).toLocaleString()} / yr
                     </span>
                   )}
+                  {job.qualification && (
+                    <span className="text-xs text-secondary">
+                      Qualification: <strong>{job.qualification}</strong>
+                    </span>
+                  )}
+                  {job.experience && (
+                    <span className="text-xs text-secondary">
+                      Experience: <strong>{job.experience}</strong>
+                    </span>
+                  )}
                   {job.company && (
                     <span className="text-muted">
-                      Employer: <strong>{job.company}</strong>
+                      Company: <strong>{job.company}</strong>
                     </span>
                   )}
                 </div>
@@ -787,7 +833,7 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
           <div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px', alignItems: 'center' }}>
               <span className={`status-pill status-${viewingJob.status}`}>{viewingJob.status}</span>
-              <span className="job-badge capitalize">{viewingJob.experienceLevel} level</span>
+              <span className="job-badge capitalize">{viewingJob.experience || `${viewingJob.experienceLevel} level`}</span>
               <span className="job-badge capitalize">{viewingJob.jobType}</span>
               {(viewingJob.salaryMin || viewingJob.salaryMax) && (
                 <span className="text-sm text-green" style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -796,6 +842,13 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
                 </span>
               )}
             </div>
+
+            {viewingJob.qualification && (
+              <div style={{ marginBottom: '14px' }}>
+                <h4 style={{ fontSize: '0.94rem', marginBottom: '4px' }}>Qualification</h4>
+                <p className="text-sm text-secondary">{viewingJob.qualification}</p>
+              </div>
+            )}
 
             <div style={{ marginBottom: '16px' }}>
               <h4 style={{ fontSize: '0.96rem', marginBottom: '6px' }}>Description</h4>
@@ -883,6 +936,50 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
         />
 
         <form onSubmit={handleSaveJob} className="form-stack" style={{ marginTop: modalError ? '14px' : 0 }} noValidate>
+          <FormField id="job-company-select" label="Company Name">
+            {companies.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <select
+                  id="job-company-select"
+                  value={companyId || '__custom__'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__custom__') {
+                      setCompanyId('');
+                    } else {
+                      setCompanyId(val);
+                      const found = companies.find((c) => c.id === val);
+                      if (found) setCompany(found.name);
+                    }
+                  }}
+                >
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Enter a different / new company name</option>
+                </select>
+                {!companyId && (
+                  <input
+                    type="text"
+                    placeholder="e.g. Map My India"
+                    value={company}
+                    onChange={(e) => setCompany(e.target.value)}
+                  />
+                )}
+              </div>
+            ) : (
+              <input
+                id="job-company-select"
+                type="text"
+                placeholder="e.g. Map My India"
+                value={company}
+                onChange={(e) => setCompany(e.target.value)}
+              />
+            )}
+          </FormField>
+
           <div className="form-grid-2">
             <FormField
               id="job-title"
@@ -967,9 +1064,31 @@ export const JobManagementSection = ({ onViewApplicantsForJob }) => {
           </div>
 
           <div className="form-grid-2">
+            <FormField id="job-qualification" label="Qualification">
+              <input
+                id="job-qualification"
+                type="text"
+                placeholder="e.g. B.Tech / B.E. in CS or equivalent"
+                value={qualification}
+                onChange={(e) => setQualification(e.target.value)}
+              />
+            </FormField>
+
+            <FormField id="job-exp-years" label="Experience Required">
+              <input
+                id="job-exp-years"
+                type="text"
+                placeholder="e.g. 2-4 years"
+                value={experience}
+                onChange={(e) => setExperience(e.target.value)}
+              />
+            </FormField>
+          </div>
+
+          <div className="form-grid-2">
             <FormField
               id="job-sal-min"
-              label="Min Annual Compensation (₹ / $)"
+              label="Min Annual Salary (₹ / $)"
               error={touched.salaryMin ? fieldErrors.salaryMin : ''}
             >
               <input

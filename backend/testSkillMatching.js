@@ -231,6 +231,56 @@ async function runSkillMatchingTests() {
     );
 
     const ts = Date.now();
+    const recRegRes = await requestJson(TEST_PORT, 'POST', '/api/auth/register', {
+      name: 'Skill Match Recruiter',
+      email: `skill_rec_${ts}@test.com`,
+      password: 'Password123!',
+      role: 'recruiter',
+      companyName: 'CloudScale Systems'
+    });
+    const recToken = recRegRes.body?.token;
+
+    const job1Create = await requestJson(
+      TEST_PORT,
+      'POST',
+      '/api/recruiter/jobs',
+      {
+        title: 'Full Stack Web Developer',
+        location: 'Bengaluru, India',
+        description: 'Build web apps with React.js, Node.js, Express.js, MySQL, Docker.',
+        skills: [
+          { name: 'React.js', isRequired: true },
+          { name: 'Node.js', isRequired: true },
+          { name: 'Express.js', isRequired: true },
+          { name: 'MySQL', isRequired: true },
+          { name: 'Docker', isRequired: false }
+        ]
+      },
+      recToken
+    );
+    const job1Id = job1Create.body?.job?.id;
+
+    const job4Create = await requestJson(
+      TEST_PORT,
+      'POST',
+      '/api/recruiter/jobs',
+      {
+        title: 'Senior Backend & Cloud Engineer',
+        location: 'Bengaluru, India',
+        description: 'Build backend services with Node.js, Express.js, TypeScript, PostgreSQL, Docker, AWS.',
+        skills: [
+          { name: 'Node.js', isRequired: true },
+          { name: 'Express.js', isRequired: true },
+          { name: 'TypeScript', isRequired: true },
+          { name: 'PostgreSQL', isRequired: true },
+          { name: 'Docker', isRequired: true },
+          { name: 'AWS', isRequired: true }
+        ]
+      },
+      recToken
+    );
+    const job4Id = job4Create.body?.job?.id;
+
     const regRes = await requestJson(TEST_PORT, 'POST', '/api/auth/register', {
       name: 'Skill Match Candidate',
       email: `skill_match_${ts}@test.com`,
@@ -242,7 +292,7 @@ async function runSkillMatchingTests() {
     const candCompareRes = await requestJson(
       TEST_PORT,
       'POST',
-      '/api/candidate/jobs/65f000000000000000000001/compare',
+      `/api/candidate/jobs/${job1Id}/compare`,
       {
         resumeSkills: ['React.js', 'Node.js', 'Express.js', 'MySQL']
       },
@@ -319,7 +369,7 @@ async function runSkillMatchingTests() {
       token
     );
     const recJobs = recEndpointRes.body?.jobs || [];
-    const seniorBackendJob = recJobs.find((j) => j.id === '65f000000000000000000004');
+    const seniorBackendJob = recJobs.find((j) => j.id === job4Id);
     assert(
       recEndpointRes.status === 200 &&
         Array.isArray(recEndpointRes.body.candidateExtractedSkills) &&

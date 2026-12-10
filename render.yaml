@@ -36,10 +36,7 @@ services:
       - key: CORS_ORIGIN
         sync: false
       - key: AI_SERVICE_URL
-        fromService:
-          type: web
-          name: resume-analyzer-ai
-          property: host
+        sync: false
       - key: AI_SERVICE_TIMEOUT_MS
         value: "20000"
       - key: MAX_FILE_SIZE_BYTES
