@@ -3,17 +3,18 @@ const User = require('../models/User');
 const localStore = require('../utils/localStore');
 
 const resolveUserFromToken = async (decoded) => {
-  let user = null;
-  try {
-    if (User.db && User.db.readyState === 1) {
-      user = await User.findById(decoded.id).select('-password');
+  if (!decoded || !decoded.id) return null;
+
+  if (User.db && User.db.readyState === 1) {
+    try {
+      const user = await User.findById(decoded.id).select('-password');
+      return user || null;
+    } catch (dbErr) {
+      return null;
     }
-  } catch (dbErr) {
-    user = null;
   }
 
-  if (user) return user;
-
+  // Local fallback is only reachable in non-production environments (or ALLOW_LOCAL_FALLBACK=true)
   const localUser =
     localStore.findOne('users', (u) => localStore.getId(u) === String(decoded.id)) ||
     (decoded.email
@@ -25,14 +26,7 @@ const resolveUserFromToken = async (decoded) => {
     return safeUser;
   }
 
-  return {
-    _id: decoded.id,
-    id: decoded.id,
-    name: decoded.name,
-    email: decoded.email,
-    role: decoded.role || 'candidate',
-    companyName: decoded.companyName || null
-  };
+  return null;
 };
 
 /**
@@ -57,7 +51,14 @@ const protect = async (req, res, next) => {
 
       // Verify token
       const decoded = verifyToken(token);
-      req.user = await resolveUserFromToken(decoded);
+      const resolvedUser = await resolveUserFromToken(decoded);
+      if (!resolvedUser) {
+        return res.status(401).json({
+          status: 'fail',
+          message: 'Not authorized: Account not found or session expired. Please sign in again.'
+        });
+      }
+      req.user = resolvedUser;
 
       return next();
     } catch (error) {

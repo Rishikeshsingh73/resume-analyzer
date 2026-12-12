@@ -54,7 +54,7 @@ const register = async (req, res) => {
       });
     }
 
-    const validRoles = ['candidate', 'recruiter', 'admin'];
+    const validRoles = ['candidate', 'recruiter'];
     const assignedRole = validRoles.includes(role) ? role : 'candidate';
     const hashedPassword = await hashPassword(password);
     const trimmedCompany = companyName ? String(companyName).trim() : null;
@@ -83,8 +83,14 @@ const register = async (req, res) => {
       });
 
       if (assignedRole === 'recruiter' && trimmedCompany) {
+        try {
+          await Company.collection.dropIndex('recruiterId_1');
+        } catch (idxErr) {
+          // Ignore if unique index does not exist
+        }
         const company = await Company.create({
           recruiterId: savedUser._id,
+          isPrimary: true,
           name: trimmedCompany,
           description: companyDescription ? String(companyDescription).trim() : (bio ? String(bio).trim() : '')
         });

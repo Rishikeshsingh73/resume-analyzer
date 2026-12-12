@@ -706,6 +706,11 @@ const uploadCompanyLogo = async (req, res) => {
 
     const recruiterId = req.user._id ? req.user._id.toString() : req.user.id;
     const logoUrl = `/uploads/logos/${req.file.filename}`;
+    const logoContentBase64 =
+      req.file.path && fs.existsSync(req.file.path)
+        ? fs.readFileSync(req.file.path).toString('base64')
+        : null;
+    const logoMimeType = req.file.mimetype || 'image/png';
 
     let company = null;
     if (isMongoConnected()) {
@@ -714,7 +719,12 @@ const uploadCompanyLogo = async (req, res) => {
       company = await Company.findOneAndUpdate(
         { recruiterId },
         {
-          $set: { logo: logoUrl, recruiterId },
+          $set: {
+            logo: logoUrl,
+            logoContentBase64,
+            logoMimeType,
+            recruiterId
+          },
           $setOnInsert: { name: fallbackName }
         },
         { new: true, upsert: true }

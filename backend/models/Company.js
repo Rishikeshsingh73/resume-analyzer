@@ -22,6 +22,16 @@ const companySchema = new mongoose.Schema(
       default: null,
       trim: true
     },
+    logoContentBase64: {
+      type: String,
+      default: null,
+      select: false
+    },
+    logoMimeType: {
+      type: String,
+      default: null,
+      select: false
+    },
     description: {
       type: String,
       default: '',

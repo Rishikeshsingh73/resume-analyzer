@@ -38,7 +38,10 @@ api.interceptors.response.use(
       error.response?.data?.message ||
       error.message ||
       'An unexpected error occurred. Please try again.';
-    return Promise.reject(new Error(message));
+    const wrapped = new Error(message);
+    wrapped.status = error.response?.status;
+    wrapped.code = error.response?.data?.code;
+    return Promise.reject(wrapped);
   }
 );
 

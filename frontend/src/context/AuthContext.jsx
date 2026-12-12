@@ -24,6 +24,14 @@ export const AuthProvider = ({ children }) => {
           }
         } catch (err) {
           console.warn('Session check warning:', err.message);
+          if (err.status === 401) {
+            localStorage.removeItem('token');
+            localStorage.removeItem('candidate_user');
+            setToken(null);
+            setUser(null);
+          } else if (err.status === 503) {
+            setAuthError(err.message);
+          }
         }
       }
       setLoading(false);
