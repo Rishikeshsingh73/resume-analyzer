@@ -14,6 +14,7 @@ const PORT = process.env.PORT || 5000;
 
 const path = require('path');
 const { getAiServiceUrl, checkAiServiceHealth } = require('./services/aiService');
+const { getEmailProviderStatus } = require('./services/emailService');
 const Company = require('./models/Company');
 
 const isProductionStrictDb = () =>
@@ -129,6 +130,7 @@ app.get('/api/health', async (req, res) => {
     persistenceMode,
     databaseError: dbState === 'connected' ? null : db.getLastError(),
     aiServiceUrl: getAiServiceUrl(),
+    emailService: getEmailProviderStatus(),
     timestamp: new Date().toISOString()
   };
 

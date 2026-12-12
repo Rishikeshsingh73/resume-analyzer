@@ -41,6 +41,7 @@ api.interceptors.response.use(
     const wrapped = new Error(message);
     wrapped.status = error.response?.status;
     wrapped.code = error.response?.data?.code;
+    wrapped.retryAfterSeconds = error.response?.data?.retryAfterSeconds;
     return Promise.reject(wrapped);
   }
 );
@@ -48,6 +49,18 @@ api.interceptors.response.use(
 export const authAPI = {
   login: async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
+    return res.data;
+  },
+  sendRegistrationOtp: async (userData) => {
+    const res = await api.post('/auth/register/send-otp', userData);
+    return res.data;
+  },
+  resendRegistrationOtp: async (email) => {
+    const res = await api.post('/auth/register/resend-otp', { email });
+    return res.data;
+  },
+  verifyRegistrationOtp: async (email, otp) => {
+    const res = await api.post('/auth/register/verify-otp', { email, otp });
     return res.data;
   },
   register: async (userData) => {

@@ -110,6 +110,11 @@ Once all 3 services have live URLs, verify these exact cross-service variables:
 - `AI_SERVICE_URL=https://<your-ai-service-domain>`
 - `AI_SERVICE_TIMEOUT_MS=20000`
 - `MAX_FILE_SIZE_BYTES=10485760`
+- `BREVO_API_KEY=<your-brevo-v3-api-key>` (required on Render Free Tier, which blocks outbound SMTP ports 25/465/587)
+- `BREVO_SENDER_EMAIL=<your-verified-sender-email-in-brevo>`
+- `BREVO_SENDER_NAME=SmartCareer AI`
+- `OTP_EXPIRY_MINUTES=10`
+- `OTP_RESEND_COOLDOWN_SECONDS=30`
 
 ### 2. Python AI Service (`ai-resume-analyzer/.env.production.example`)
 - `ENV=production`

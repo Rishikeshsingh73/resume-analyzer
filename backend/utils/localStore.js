@@ -10,7 +10,8 @@ const EMPTY_STATE = () => ({
   jobs: [],
   resumes: [],
   analyses: [],
-  applications: []
+  applications: [],
+  otpVerifications: []
 });
 
 const ensureDataDir = () => {
@@ -35,7 +36,8 @@ const readState = () => {
       jobs: Array.isArray(parsed.jobs) ? parsed.jobs : [],
       resumes: Array.isArray(parsed.resumes) ? parsed.resumes : [],
       analyses: Array.isArray(parsed.analyses) ? parsed.analyses : [],
-      applications: Array.isArray(parsed.applications) ? parsed.applications : []
+      applications: Array.isArray(parsed.applications) ? parsed.applications : [],
+      otpVerifications: Array.isArray(parsed.otpVerifications) ? parsed.otpVerifications : []
     };
   } catch (err) {
     return EMPTY_STATE();

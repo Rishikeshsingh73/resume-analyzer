@@ -41,3 +41,15 @@ services:
         value: "20000"
       - key: MAX_FILE_SIZE_BYTES
         value: "10485760"
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_SENDER_NAME
+        value: SmartCareer AI
+      - key: EMAIL_FROM
+        sync: false
+      - key: OTP_EXPIRY_MINUTES
+        value: "10"
+      - key: OTP_RESEND_COOLDOWN_SECONDS
+        value: "30"

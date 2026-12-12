@@ -6,6 +6,7 @@ const Resume = require('./Resume');
 const ResumeAnalysis = require('./ResumeAnalysis');
 const Skill = require('./Skill');
 const JobSkill = require('./JobSkill');
+const OtpVerification = require('./OtpVerification');
 
 module.exports = {
   User,
@@ -16,5 +17,6 @@ module.exports = {
   ResumeAnalysis,
   Analysis: ResumeAnalysis, // Backward compatibility alias
   Skill,
-  JobSkill
+  JobSkill,
+  OtpVerification
 };

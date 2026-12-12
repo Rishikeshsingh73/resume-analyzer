@@ -37,6 +37,7 @@
     "mongoose": "^9.10.1",
     "multer": "^2.4.0",
     "mysql2": "^3.24.4",
+    "nodemailer": "^10.6.6",
     "pdf-parse": "^2.4.5"
   },
   "devDependencies": {

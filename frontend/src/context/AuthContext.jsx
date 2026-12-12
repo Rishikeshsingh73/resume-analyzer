@@ -55,6 +55,44 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const sendRegistrationOtp = async (userData) => {
+    setAuthError(null);
+    try {
+      return await authAPI.sendRegistrationOtp({
+        role: 'candidate',
+        ...userData
+      });
+    } catch (err) {
+      setAuthError(err.message);
+      throw err;
+    }
+  };
+
+  const resendRegistrationOtp = async (email) => {
+    setAuthError(null);
+    try {
+      return await authAPI.resendRegistrationOtp(email);
+    } catch (err) {
+      setAuthError(err.message);
+      throw err;
+    }
+  };
+
+  const verifyRegistrationOtp = async (email, otp) => {
+    setAuthError(null);
+    try {
+      const data = await authAPI.verifyRegistrationOtp(email, otp);
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('candidate_user', JSON.stringify(data.user));
+      setToken(data.token);
+      setUser(data.user);
+      return data.user;
+    } catch (err) {
+      setAuthError(err.message);
+      throw err;
+    }
+  };
+
   const register = async (userData) => {
     setAuthError(null);
     try {
@@ -163,6 +201,9 @@ export const AuthProvider = ({ children }) => {
         authError,
         login,
         register,
+        sendRegistrationOtp,
+        resendRegistrationOtp,
+        verifyRegistrationOtp,
         loginAsDemoCandidate,
         loginAsDemoRecruiter,
         switchRole,
