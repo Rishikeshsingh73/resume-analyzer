@@ -265,6 +265,20 @@ export const AuthModal = () => {
 
   return (
     <div className="auth-wrapper">
+      <video
+        className="auth-bg-video"
+        autoPlay
+        loop
+        muted
+        playsInline
+        preload="auto"
+        aria-hidden="true"
+        tabIndex={-1}
+      >
+        <source src="/videos/interview-bg.mp4" type="video/mp4" />
+        <source src="https://assets.mixkit.co/videos/46022/46022-720.mp4" type="video/mp4" />
+      </video>
+      <div className="auth-bg-overlay" aria-hidden="true" />
       <div className="card auth-card">
         <div className="auth-header">
           <div className="brand-icon mx-auto">
