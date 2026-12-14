@@ -276,7 +276,6 @@ export const AuthModal = () => {
         tabIndex={-1}
       >
         <source src="/videos/interview-bg.mp4" type="video/mp4" />
-        <source src="https://assets.mixkit.co/videos/46022/46022-720.mp4" type="video/mp4" />
       </video>
       <div className="auth-bg-overlay" aria-hidden="true" />
       <div className="card auth-card">
